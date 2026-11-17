@@ -46,6 +46,16 @@ const KEY_ALIAS = 'sg_queue_key';
 
 let memoryQueue = []; // used only while secure storage is unavailable
 
+// Queue reads and writes are one read-modify-write on a single blob, so two
+// at once can lose an entry. Run every mutation one after another.
+let lock = Promise.resolve();
+function exclusive(fn) {
+  const run = lock.then(fn, fn);
+  lock = run.catch(() => {});
+  return run;
+}
+let syncInFlight = null;
+
 async function secureAvailable() {
   try {
     return await SecureStore.isAvailableAsync();
@@ -148,7 +158,7 @@ async function readQueue() {
 }
 
 /** Every screening currently waiting to sync, oldest first. */
-export const getPendingScreenings = () => readQueue();
+export const getPendingScreenings = () => exclusive(readQueue);
 
 /**
  * Queues a screening that was scored offline because submitScreening
@@ -162,9 +172,14 @@ export const getPendingScreenings = () => readQueue();
  *   screened_by  string
  * @returns {Promise<object>} the queued entry (has an `id` for later removal)
  */
-export async function queueOfflineScreening({ miner, answers, screened_by }) {
+export async function queueOfflineScreening({ miner, answers, screened_by, client_session_uuid }) {
   const entry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    // One id per screening, created when the screening starts and kept through
+    // every retry. v1 /api/screen ignores it (not sent); v2 requires it and
+    // uses it to make a replay idempotent. Stored now so queued entries are
+    // already v2-shaped.
+    client_session_uuid: client_session_uuid || Crypto.randomUUID(),
     miner,
     answers,
     screened_by: screened_by || 'VHW',
@@ -172,10 +187,22 @@ export async function queueOfflineScreening({ miner, answers, screened_by }) {
     attempts: 0,
     lastError: null,
   };
-  const queue = await readQueue();
-  queue.push(entry);
-  await writeQueue(queue);
+  await exclusive(async () => {
+    const queue = await readQueue();
+    queue.push(entry);
+    await writeQueue(queue);
+  });
   return entry;
+}
+
+/** Number of unreadable queue blobs set aside (never deleted) — see readQueue. */
+export async function getQuarantinedCount() {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    return keys.filter((k) => k.startsWith(QUARANTINE_PREFIX)).length;
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -189,12 +216,22 @@ export async function queueOfflineScreening({ miner, answers, screened_by }) {
  *
  * @returns {Promise<{ synced: number, remaining: number }>}
  */
-export async function syncPendingScreenings() {
-  const queue = await readQueue();
+export function syncPendingScreenings() {
+  // A second call while one is running joins it instead of starting another:
+  // two overlapping syncs would submit the same screening twice (v1 has no
+  // idempotency key).
+  if (!syncInFlight) {
+    syncInFlight = runSync().finally(() => { syncInFlight = null; });
+  }
+  return syncInFlight;
+}
+
+async function runSync() {
+  const queue = await exclusive(readQueue);
   if (queue.length === 0) return { synced: 0, remaining: 0 };
 
-  let synced = 0;
-  const stillPending = [];
+  const syncedIds = new Set();
+  const failed = new Map(); // id -> entry with attempts/lastError updated
 
   for (const entry of queue) {
     try {
@@ -209,9 +246,9 @@ export async function syncPendingScreenings() {
         // mean something on this record once it lands.
         offline_fallback_used: true,
       });
-      synced += 1;
+      syncedIds.add(entry.id);
     } catch (e) {
-      stillPending.push({
+      failed.set(entry.id, {
         ...entry,
         attempts: (entry.attempts || 0) + 1,
         lastError: e.message || 'Unknown error',
@@ -219,6 +256,13 @@ export async function syncPendingScreenings() {
     }
   }
 
-  await writeQueue(stillPending);
-  return { synced, remaining: stillPending.length };
+  // Re-read before writing: a screening queued while the network calls above
+  // were in flight must not be overwritten by our older copy of the queue.
+  const remaining = await exclusive(async () => {
+    const fresh = await readQueue();
+    const next = fresh.filter((e) => !syncedIds.has(e.id)).map((e) => failed.get(e.id) || e);
+    await writeQueue(next);
+    return next.length;
+  });
+  return { synced: syncedIds.size, remaining };
 }

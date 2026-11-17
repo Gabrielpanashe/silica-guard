@@ -311,6 +311,9 @@ export default function HomeScreen({ navigation }) {
                 {pendingCount} screening{pendingCount === 1 ? '' : 's'} waiting to sync
               </Text>
               <Text style={s.syncBannerSub}>Scored offline — will submit automatically once connected.</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('SyncStatus')} hitSlop={8}>
+                <Text style={s.syncDetailsLink}>See details</Text>
+              </TouchableOpacity>
             </View>
             <TouchableOpacity
               style={[s.syncRetryBtn, syncing && { opacity: 0.5 }]}
@@ -512,6 +515,7 @@ const s = StyleSheet.create({
   },
   syncBannerTitle: { fontFamily: fonts.bold, fontSize: 13, color: ui.ink },
   syncBannerSub: { fontFamily: fonts.medium, fontSize: 12, color: ui.muted, marginTop: 2 },
+  syncDetailsLink: { fontFamily: fonts.bold, fontSize: 12, color: ui.primary, marginTop: 6 },
   syncRetryBtn: { backgroundColor: ui.watch, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
   syncRetryText: { fontFamily: fonts.bold, fontSize: 12, color: ui.surface },
 
