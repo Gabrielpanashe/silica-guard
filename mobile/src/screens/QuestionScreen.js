@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useState, useRef, useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { colours, light, typography, spacing, radius } from '../theme';
+import { offlineScore } from '../services/offlineScore';
 
 // ─────────────────────────────────────────────────────────────
 //  SCREENING QUESTIONS
@@ -125,30 +126,9 @@ const QUESTIONS = [
 //  Mirrors backend/services/ai_risk_engine.py thresholds
 //  Returns GREEN / YELLOW / ORANGE / RED
 // ─────────────────────────────────────────────────────────────
-export const offlineScore = (answers) => {
-  const total = answers.reduce((sum, a) => sum + a.answer_score, 0);
-  // Safety override: PRIOR_LUNG_DIAGNOSIS = yes → minimum ORANGE
-  const hasPriorDiagnosis = answers.find(
-    a => a.question_code === 'PRIOR_LUNG_DIAGNOSIS' && a.answer_value === 'yes'
-  );
-  // Safety override: TB ongoing → minimum ORANGE
-  const hasTBOngoing = answers.find(
-    a => a.question_code === 'TB_HISTORY' && a.answer_value === 'current'
-  );
-
-  let tier;
-  if (total <= 8)  tier = 'GREEN';
-  else if (total <= 16) tier = 'YELLOW';
-  else if (total <= 24) tier = 'ORANGE';
-  else tier = 'RED';
-
-  // Apply safety overrides — RED can never be missed
-  if (hasPriorDiagnosis || hasTBOngoing) {
-    if (tier === 'GREEN' || tier === 'YELLOW') tier = 'ORANGE';
-  }
-
-  return { tier, total, provisional: true };
-};
+// Moved to services/offlineScore.js (pure, testable, mirrors the backend's
+// four red flags). Re-exported so existing imports keep working.
+export { offlineScore };
 
 export { QUESTIONS };
 
