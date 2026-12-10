@@ -1,0 +1,406 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  SILICA-ASM version 1 — APPROVED, with eight consequences still open.
+#
+#  APPROVAL CHAIN, RECORDED AS IT ACTUALLY HAPPENED. The ten questions and
+#  the four tier profiles were authored by Gabriel, Clinical Lead, and
+#  supplied on 10 December 2026. He is recorded as having approved them. That
+#  approval reached this file **relayed by the team leader** rather than typed
+#  by Gabriel on this pull request, which is what §11.4 ordinarily asks for,
+#  so `approved_by` says so rather than implying otherwise. If Gabriel ever
+#  needs to dispute what was recorded here, the chain is legible.
+#
+#  WHAT HE APPROVED, AND WHAT HE HAS NOT SEEN. He approved the questions and
+#  the tier profiles. Eight consequences of them were discovered **after** he
+#  wrote them, by transcribing the specification into this format and running
+#  it against the engine, so his approval cannot cover them — they did not
+#  exist as information yet. They are listed in
+#  SILICA-ASM-v1.REVIEW-NOTES.md and the most important is this:
+#
+#    Relative to the rules that were running in production before this
+#    version, four answers DROP A TIER. Severe breathlessness, chest pain,
+#    current TB treatment and a prior lung diagnosis were Level 4 with a
+#    48-hour urgent referral; here they are Level 3 with fourteen days.
+#
+#  That downgrade is live as of this version, on the team leader's explicit
+#  instruction, and it is pinned by a test
+#  (`backend/tests/test_instrument_v1.py`) precisely so that it cannot drift
+#  into the pilot as something nobody decided. If Gabriel confirms he intended
+#  it, that test is the record that it was deliberate. If he did not, the fix
+#  is a safety rule per answer and a version 2.
+#
+#  AND WHAT IS STILL NOT HERE. Every `citation:` reads TODO-CLINICAL; none
+#  were supplied, and §12.5 makes them mandatory. No patient-facing wording
+#  is in this file — the format carries message codes, and the words need
+#  English, Shona and Ndebele through the content store (item 1.6b). So this
+#  version can classify, and still cannot speak to anybody.
+# ─────────────────────────────────────────────────────────────────────────────
+
+code: SILICA-ASM
+version: 1
+status: approved
+approved_by: "Gabriel, Clinical Lead (authored 10 December 2026; recorded by Panashe M. Chandiwana on his attestation, not entered by Gabriel directly)"
+approved_at: "2026-12-10"
+
+conditions:
+  # One condition, deliberately, and this is a TODO-CLINICAL in itself. The
+  # supplied specification screens for silicosis and co-screens for
+  # tuberculosis (Q6 is labelled "TB Co-Screen", and Tier 4's interpretation
+  # names active pulmonary tuberculosis) but states a single tier ladder
+  # covering both. Master Reference §5.1 requires one result row per
+  # condition assessed. Splitting this into `silicosis` and `tuberculosis`
+  # with their own tier rules is a clinical decision, not a transcription,
+  # so it is left as one condition and flagged.
+  - silicosis
+
+blocks:
+  - code: exposure
+    title_message_code: silica.block.exposure.title
+  - code: symptoms
+    title_message_code: silica.block.symptoms.title
+  - code: red_flags
+    title_message_code: silica.block.redflags.title
+  - code: history
+    title_message_code: silica.block.history.title
+
+questions:
+
+  # Q1 — Dust Exposure Duration
+  # Recorded in months because the supplied wording asks "years or months"
+  # and the only threshold either tier profile states is one year.
+  - code: DUST_EXPOSURE_MONTHS
+    block: exposure
+    clinical_label: Duration of active dust exposure in mining, rock-face drilling or surface crushing
+    response_type: integer_banded
+    label_message_code: silica.q.exposure_months
+    tracked_for_trajectory: false
+    bands:
+      - { from: 0,  value: under_12, label_message_code: silica.q.exposure_months.under_12 }
+      - { from: 12, value: over_12,  label_message_code: silica.q.exposure_months.over_12 }
+    citation: "TODO-CLINICAL — no citation supplied. The one-year boundary is taken from the supplied Tier 1 and Tier 2 profiles and has no stated source."
+
+  # Q2 — Persistent Cough
+  - code: PERSISTENT_COUGH
+    block: symptoms
+    clinical_label: Chronic cough lasting longer than three consecutive weeks
+    response_type: single_select
+    label_message_code: silica.q.persistent_cough
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.persistent_cough.no }
+      - { value: "yes",    label_message_code: silica.q.persistent_cough.yes }
+      - { value: unknown, label_message_code: silica.q.persistent_cough.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied. The three-week threshold is conventional in tuberculosis screening; the Clinical Lead should cite the instrument it is taken from."
+
+  # Q3 — Sputum Production
+  - code: SPUTUM_PRODUCTION
+    block: symptoms
+    clinical_label: Productive cough with phlegm, mucus or discoloured sputum
+    response_type: single_select
+    label_message_code: silica.q.sputum
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.sputum.no }
+      - { value: "yes",    label_message_code: silica.q.sputum.yes }
+      - { value: unknown, label_message_code: silica.q.sputum.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied."
+
+  # Q4 — Exertional Dyspnoea
+  # TODO-CLINICAL: the supplied wording is a single yes/no. The instrument it
+  # most resembles, the Modified Medical Research Council dyspnoea scale, is
+  # graded, and `docs/VALIDATION.md` instructs that questions be taken from
+  # validated instruments rather than invented. Whether this becomes the
+  # mMRC scale is the Clinical Lead's call; a graded version would also
+  # restore the severity distinction that today's rules depend on.
+  - code: EXERTIONAL_DYSPNOEA
+    block: symptoms
+    clinical_label: Unusual or worsening shortness of breath on level ground, inclines or shafts
+    response_type: single_select
+    label_message_code: silica.q.dyspnoea
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.dyspnoea.no }
+      - { value: "yes",    label_message_code: silica.q.dyspnoea.yes }
+      - { value: unknown, label_message_code: silica.q.dyspnoea.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied. Consider the Modified Medical Research Council dyspnoea scale per docs/VALIDATION.md."
+
+  # Q5 — Chest Pain or Tightness
+  - code: CHEST_PAIN_TIGHTNESS
+    block: symptoms
+    clinical_label: Tight, heavy or sharp chest pain on deep breath or physical labour
+    response_type: single_select
+    label_message_code: silica.q.chest_pain
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.chest_pain.no }
+      - { value: "yes",    label_message_code: silica.q.chest_pain.yes }
+      - { value: unknown, label_message_code: silica.q.chest_pain.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied."
+
+  # Q6 — Constitutional Symptoms (TB co-screen)
+  # TODO-CLINICAL: three findings bundled into one question — unexplained
+  # weight loss, drenching night sweats, persistent low-grade fever. A single
+  # yes/no cannot say which was present, and the three are not
+  # interchangeable to a clinician receiving the referral. Splitting them is
+  # a clinical decision.
+  - code: CONSTITUTIONAL_SYMPTOMS
+    block: red_flags
+    clinical_label: Unexplained weight loss, drenching night sweats or persistent low-grade fever
+    response_type: single_select
+    label_message_code: silica.q.constitutional
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.constitutional.no }
+      - { value: "yes",    label_message_code: silica.q.constitutional.yes }
+      - { value: unknown, label_message_code: silica.q.constitutional.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied. These are the WHO tuberculosis symptom-screen constitutional findings; cite the source used."
+
+  # Q7 — Haemoptysis
+  # A genuine gap in the instrument running today, which scores coughing
+  # blood at nothing at all. Asked as "have you ever", so it is historical
+  # and not tracked for trajectory.
+  - code: HAEMOPTYSIS
+    block: red_flags
+    clinical_label: Blood-stained sputum or frank haemoptysis, ever
+    response_type: single_select
+    label_message_code: silica.q.haemoptysis
+    tracked_for_trajectory: false
+    options:
+      - { value: "no",     label_message_code: silica.q.haemoptysis.no }
+      - { value: "yes",    label_message_code: silica.q.haemoptysis.yes }
+      - { value: unknown, label_message_code: silica.q.haemoptysis.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied."
+
+  # Q8 — PPE Compliance
+  - code: PPE_COMPLIANCE
+    block: exposure
+    clinical_label: Consistent use of an N95 or particulate respirator during high-dust activities
+    response_type: single_select
+    label_message_code: silica.q.ppe
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.ppe.no }
+      - { value: "yes",    label_message_code: silica.q.ppe.yes }
+      - { value: unknown, label_message_code: silica.q.ppe.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied."
+
+  # Q9 — Past Pulmonary History
+  # TODO-CLINICAL: this bundles "ever diagnosed with or treated for
+  # pulmonary tuberculosis" with "other chronic lung conditions", and it
+  # does not distinguish **current** TB treatment from completed treatment.
+  # Today's rules treat current treatment as a hard Level 4 and completed
+  # treatment as a lesser finding. That distinction is lost here, and losing
+  # it is the largest single part of the downgrade described in the header.
+  - code: PAST_PULMONARY_HISTORY
+    block: history
+    clinical_label: Prior formal diagnosis of, or treatment for, pulmonary tuberculosis or other chronic lung condition
+    response_type: single_select
+    label_message_code: silica.q.past_pulmonary
+    tracked_for_trajectory: false
+    options:
+      - { value: "no",     label_message_code: silica.q.past_pulmonary.no }
+      - { value: "yes",    label_message_code: silica.q.past_pulmonary.yes }
+      - { value: unknown, label_message_code: silica.q.past_pulmonary.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied. See the review notes: current versus completed treatment is not separable as written."
+
+  # Q10 — Progressive Fatigue
+  # TODO-CLINICAL — THE SHARPEST CONFLICT IN THE SPECIFICATION. The supplied
+  # Tier 2 profile uses this question for "minor fatigue" and the supplied
+  # Tier 4 profile uses the same question for "severe progressive physical
+  # decline". With a single yes/no there is no way to tell those apart, so
+  # one question would place a miner in both Tier 2 and Tier 4. The tier
+  # rules below resolve it the only safe way — toward Tier 4 — which is
+  # almost certainly not what was meant. It needs either graded options or
+  # removal from one of the two tiers.
+  - code: PROGRESSIVE_FATIGUE
+    block: red_flags
+    clinical_label: Rapid unexplained decline in physical stamina or work capacity over six months
+    response_type: single_select
+    label_message_code: silica.q.fatigue
+    tracked_for_trajectory: true
+    options:
+      - { value: "no",     label_message_code: silica.q.fatigue.no }
+      - { value: "yes",    label_message_code: silica.q.fatigue.yes }
+      - { value: unknown, label_message_code: silica.q.fatigue.unknown, is_unknown: true }
+    citation: "TODO-CLINICAL — no citation supplied, and the question is used at two different severities by two different tiers."
+
+# Safety rules run LAST, after any tier rule and after deterioration, and can
+# only raise a tier. These are the supplied Tier 4 profile, verbatim: any one
+# of haemoptysis, constitutional symptoms, or progressive decline.
+safety_rules:
+  - code: haemoptysis_red
+    forces_tier: RED
+    predicate:
+      answer: HAEMOPTYSIS
+      in: ["yes"]
+    label: Haemoptysis — immediate referral and sputum testing
+    citation: "TODO-CLINICAL — supplied as a Tier 4 red flag; no citation given."
+
+  - code: constitutional_tb_red
+    forces_tier: RED
+    predicate:
+      answer: CONSTITUTIONAL_SYMPTOMS
+      in: ["yes"]
+    label: Constitutional symptoms suggesting active tuberculosis
+    citation: "TODO-CLINICAL — supplied as a Tier 4 red flag; no citation given."
+
+  - code: progressive_decline_red
+    forces_tier: RED
+    predicate:
+      answer: PROGRESSIVE_FATIGUE
+      in: ["yes"]
+    label: Severe progressive physical decline
+    citation: "TODO-CLINICAL — supplied as a Tier 4 red flag, and as a Tier 2 finding. Unresolved; see Q10."
+
+  # Not in the supplied specification, and required by §12.2 item 10: an
+  # unanswered red-flag question must never read as a negative. Escalation
+  # rather than silence, at the lowest tier that still produces a referral.
+  - code: unknown_red_flag_escalates
+    forces_tier: ORANGE
+    predicate:
+      any:
+        - { unknown: HAEMOPTYSIS }
+        - { unknown: CONSTITUTIONAL_SYMPTOMS }
+        - { unknown: PROGRESSIVE_FATIGUE }
+    label: A red-flag question left unanswered is escalated, not scored as absent
+    citation: "Engineering rule from Master Reference §12.2 item 10, not a clinical threshold. Confirm the tier."
+
+# Evaluated in descending priority; first match wins.
+tier_rules:
+
+  # Tier 4 is reached through the safety rules above rather than here, so
+  # that it is applied last and can never be lowered by an earlier match.
+
+  # Tier 3 — supplied profile: persistent cough OR exertional dyspnoea OR
+  # chest pain OR past pulmonary history.
+  - condition: silicosis
+    tier: ORANGE
+    priority: 30
+    predicate:
+      any:
+        - { answer: PERSISTENT_COUGH,       in: ["yes"] }
+        - { answer: EXERTIONAL_DYSPNOEA,    in: ["yes"] }
+        - { answer: CHEST_PAIN_TIGHTNESS,   in: ["yes"] }
+        - { answer: PAST_PULMONARY_HISTORY, in: ["yes"] }
+    label: Core chronic symptoms or prior pulmonary disease — imaging indicated
+    citation: "TODO-CLINICAL — transcribed from the supplied Tier 3 profile; no citation given."
+
+  # Tier 2 — supplied profile: over a year of exposure with poor PPE
+  # compliance, OR mild isolated symptoms, while lacking everything in
+  # Tier 3 and Tier 4. The "lacking" half is implicit in priority ordering:
+  # Tier 3 is evaluated first and wins.
+  #
+  # TODO-CLINICAL: the supplied Tier 2 text reads "(Q3 or Q10 = Yes)" and
+  # glosses it as "an occasional cough or minor fatigue" — but Q3 is sputum
+  # production, not cough. Transcribed by question number, which is what the
+  # logic states, rather than by the gloss. Confirm which was meant.
+  - condition: silicosis
+    tier: YELLOW
+    priority: 20
+    predicate:
+      any:
+        - all:
+            - { answer: DUST_EXPOSURE_MONTHS, in: [over_12] }
+            - { answer: PPE_COMPLIANCE,       in: ["no"] }
+        - { answer: SPUTUM_PRODUCTION,  in: ["yes"] }
+        - { answer: PROGRESSIVE_FATIGUE, in: ["yes"] }
+    label: Unprotected cumulative exposure, or mild isolated symptoms
+    citation: "TODO-CLINICAL — transcribed from the supplied Tier 2 profile; no citation given."
+
+  # Tier 1 — the baseline, and deliberately unconditional.
+  #
+  # TODO-CLINICAL — A HOLE IN THE SUPPLIED SPECIFICATION, FOUND BY RUNNING
+  # IT. Transcribed literally, the supplied Tier 1 profile reads "negative
+  # for Q1–Q7, Q9, Q10", so a miner with a red flag is excluded from Tier 1.
+  # But the supplied Tier 2 and Tier 3 profiles do not list the red-flag
+  # questions either. So a miner whose **only** finding is haemoptysis —
+  # coughing up blood — matched no tier rule at all, and the engine refused
+  # to produce a result: "no tier rule matched for condition 'silicosis'".
+  # Not a wrong tier. No tier.
+  #
+  # That is correct engine behaviour (§10.3 prefers no tier to a wrong one)
+  # and it is a real gap in the specification, because Tier 4 is applied by
+  # a safety rule that **raises** a tier and therefore needs a base tier to
+  # raise from.
+  #
+  # Resolved the only safe way: Tier 1 is the unconditional baseline, and
+  # every finding raises from it — symptoms through the rules above, red
+  # flags through the safety rules, which run last. A miner with only
+  # haemoptysis is now Level 4, which is plainly what was intended. The
+  # Clinical Lead should confirm this is the structure he wants rather than
+  # a fourth tier rule naming the red flags.
+  #
+  # Two further things the supplied Tier 1 text cannot mean literally: Q1 is
+  # the exposure-duration question and has no negative, and the same profile
+  # separately states a short exposure history. Both read here as "no
+  # symptom question positive".
+  - condition: silicosis
+    tier: GREEN
+    priority: 10
+    # Unconditionally true, written exhaustively rather than with a magic
+    # value: every possible state of one answered question — a real value,
+    # or an explicit unknown. The grammar has no boolean literal, and a
+    # baseline that can fail to match is the hole described above.
+    predicate:
+      any:
+        - { answer: PERSISTENT_COUGH, in: ["yes", "no"] }
+        - { unknown: PERSISTENT_COUGH }
+    label: Baseline — no indicator reached a higher tier
+    citation: "TODO-CLINICAL — baseline required by the engine; the supplied Tier 1 profile leaves a red-flag-only miner with no tier at all."
+
+intervals:
+  # Re-screen intervals and referral windows as supplied: annual for Tier 1,
+  # three months for Tier 2, and for Tier 4 "within 24 to 48 hours", recorded
+  # at the tighter end because a window is a deadline and the tighter end is
+  # the one that cannot be missed by accident.
+  #
+  # TODO-CLINICAL: the supplied specification gives **no referral window for
+  # Tier 3**. The 336 hours below is carried over from the rules running
+  # today (14 days), not supplied. It is the one number here taken from
+  # outside the specification, and it is marked so it is not mistaken for
+  # part of it.
+  - { condition: silicosis, tier: GREEN,  rescreen_days: 365, referral_window_hours: null }
+  - { condition: silicosis, tier: YELLOW, rescreen_days: 90,  referral_window_hours: null }
+  - { condition: silicosis, tier: ORANGE, rescreen_days: 90,  referral_window_hours: 336 }
+  - { condition: silicosis, tier: RED,    rescreen_days: null, referral_window_hours: 24 }
+
+unknown_handling:
+  unknown_score: 0
+  refused_score: 0
+  partial_session_may_produce_tier: false
+  notes: >-
+    Nothing in this version is scored, so the two score values are inert and
+    recorded only because the format requires them. What matters here is that
+    an unknown is testable as a predicate: the safety rules above escalate an
+    unanswered red-flag question rather than letting it read as a negative,
+    and a session that has not answered every applicable question produces no
+    tier at all.
+
+limitations:
+  # TODO-CLINICAL: Master Reference §12.5 item 7 and the Week 12 deliverable
+  # require the Clinical Lead's own statement of what the instrument does not
+  # detect. None was supplied. The three below are structural facts about
+  # this draft, not that statement, and they do not substitute for it.
+  - >-
+    Approved on a relayed attestation rather than directly by the Clinical
+    Lead, and eight consequences of the specification — including four tier
+    downgrades — were found after he authored it and have not been
+    confirmed by him. See SILICA-ASM-v1.REVIEW-NOTES.md.
+  - It carries no citations. Every citation field reads TODO-CLINICAL.
+  - >-
+    It asks ten symptom and exposure questions and performs no measurement
+    and no imaging. It does not diagnose silicosis or tuberculosis, and it
+    cannot detect asymptomatic early disease — the limitation
+    docs/VALIDATION.md identifies as probably the largest determinant of
+    sensitivity, and the one the Clinical Lead is asked to state in his own
+    words.
+
+notes: >-
+  Transcribed on 10 December 2026 from a prose specification supplied by the
+  team leader, into the versioned instrument format so that it can be
+  reviewed, corrected and signed as instrument version one (item 1.4). It is
+  deliberately a faithful transcription and not an improvement: no scores
+  were invented, no citations were guessed, no patient-facing wording was
+  written, and four internal conflicts in the source are marked rather than
+  resolved. Relative to the rules running today it lowers four answers from
+  Level 4 to Level 3 — see the header and SILICA-ASM-v1.REVIEW-NOTES.md,
+  which quantifies that and lists everything the Clinical Lead still owns.

@@ -67,7 +67,7 @@ SilicaGuard won the Cimas Healthathon 3.0 in August 2026. What exists is a worki
 - No ethics approval, no Ministry clearance, no data-controller registration.
 - No USSD shortcode. No shortcode appears in any material until one is allocated.
 - No confirmed message delivery to a physical handset outside the sandbox.
-- No clinical sign-off on the instrument or on any patient-facing text.
+- **Instrument version one is approved and loaded** (`SILICA-ASM` v1, 10 December 2026) — but on a *relayed* attestation rather than the Clinical Lead's own entry on the pull request, with no citations, no Shona or Ndebele, and **four tier downgrades he has not confirmed**. No sign-off on any patient-facing text.
 - Teach Mode as designed — illustrated in-app education cards — is not built; text-message health tips are the stand-in.
 - No validation of any kind: no sensitivity, no specificity, no radiological comparison.
 - Hosting outside Zimbabwe; device classification not formally determined. Phone numbers are stored in plaintext in the prototype `miners` table, which the clients still read; the version-two `contacts` table stores a keyed hash beside an encrypted value, and the old column goes when the clients move.
