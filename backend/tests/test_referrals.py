@@ -51,7 +51,7 @@ def _ten_answers():
 def test_red_screening_creates_referral(client):
     miner_id = _register_miner(client, phone="+263711110002")
 
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         resp = client.post(
             "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
         )
@@ -77,7 +77,7 @@ def test_referral_falls_back_to_default_hospital_name_when_no_facilities_seeded(
     behaviour used, not crash or leave the field oddly blank."""
     miner_id = _register_miner(client, phone="+263711110008")
 
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -102,7 +102,7 @@ def test_referral_matches_seeded_facility(client):
         conn.close()
 
     miner_id = _register_miner(client, phone="+263711110009")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -116,7 +116,7 @@ def test_referral_matches_seeded_facility(client):
 def test_orange_screening_creates_referral(client):
     miner_id = _register_miner(client, phone="+263711110007")
 
-    with patch("routers.screening.assess_risk", return_value=ORANGE_RESULT):
+    with patch("routers.screening.classify", return_value=ORANGE_RESULT):
         resp = client.post(
             "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
         )
@@ -133,7 +133,7 @@ def test_orange_screening_creates_referral(client):
 def test_green_screening_does_not_create_referral(client):
     miner_id = _register_miner(client, phone="+263711110003")
 
-    with patch("routers.screening.assess_risk", return_value=GREEN_RESULT):
+    with patch("routers.screening.classify", return_value=GREEN_RESULT):
         resp = client.post(
             "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
         )
@@ -188,7 +188,7 @@ def test_referrals_requires_auth(client):
 
 def test_patch_referral_status_to_closed(client):
     miner_id = _register_miner(client, phone="+263711110005")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -205,7 +205,7 @@ def test_patch_referral_status_to_closed(client):
 
 def test_patch_referral_invalid_status_rejected(client):
     miner_id = _register_miner(client, phone="+263711110006")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -234,7 +234,7 @@ _CODE_PATTERN = re.compile(r"^SG-[A-Z0-9]{4}$")
 
 def test_referral_gets_a_code_matching_the_sg_format(client):
     miner_id = _register_miner(client, phone="+263711110010")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -246,7 +246,7 @@ def test_referral_gets_a_code_matching_the_sg_format(client):
 
 def test_lookup_referral_by_code_unauthenticated(client):
     miner_id = _register_miner(client, phone="+263711110011")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -273,7 +273,7 @@ def test_lookup_unknown_code_404(client):
 
 def test_confirm_attendance_marks_referral_attended(client):
     miner_id = _register_miner(client, phone="+263711110012")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
@@ -295,7 +295,7 @@ def test_confirm_attendance_marks_referral_attended(client):
 
 def test_confirm_attendance_twice_returns_409(client):
     miner_id = _register_miner(client, phone="+263711110013")
-    with patch("routers.screening.assess_risk", return_value=RED_RESULT):
+    with patch("routers.screening.classify", return_value=RED_RESULT):
         client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
 
     token = _login(client)
