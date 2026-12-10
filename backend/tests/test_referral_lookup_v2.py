@@ -63,7 +63,16 @@ def _v2_referral(db, *, tier="ORANGE", code="SG-V2LK", site="Globe & Phoenix"):
         result_id=result.id, person_id=person.id, condition_code="silicosis",
         referral_code=code, status="open", reminder_stage=0,
         hospital="Kwekwe District Hospital",
-        contributing_reasons='["Cough three weeks or more"]',
+        # The real shape `services/referrals_v2.py` writes: a provenance
+        # DICTIONARY, not a list of reasons. The first version of this test
+        # invented a list, so it passed while the route returned 500 on real
+        # data -- the live preflight caught what the test had assumed.
+        contributing_reasons=(
+            '{"condition": "silicosis", "deterioration_changed": false, '
+            '"instrument": "SILICA-ASM v2", "override_fired": false, '
+            '"override_rule_codes": [], "scored_tier": "ORANGE", '
+            '"tier": "ORANGE"}'
+        ),
     )
     db.add(referral)
     db.commit()
@@ -146,7 +155,58 @@ def test_it_serves_the_site_and_the_contributing_reasons(client):
 
     body = client.get("/api/referrals/lookup/SG-V2SIT").json()
     assert body["mine_site"] == "Indarama workings"
+    # Rendered from the provenance dictionary into lines a clerk can read,
+    # not dumped as JSON and not handed to Pydantic as a dict.
+    assert isinstance(body["contributing_factors"], list)
+    assert all(isinstance(line, str) for line in body["contributing_factors"])
+    assert "Screened for: silicosis" in body["contributing_factors"]
+    assert "Instrument: SILICA-ASM v2" in body["contributing_factors"]
+
+
+def test_a_red_flag_and_a_deterioration_are_named_for_the_clerk(client):
+    """The two lines that change what a clerk does: a red flag was recorded,
+    and the worker is worse than last time."""
+    db = _session(client)
+    referral = _v2_referral(db, tier="RED", code="SG-V2RSN")
+    referral.contributing_reasons = (
+        '{"condition": "silicosis", "deterioration_changed": true, '
+        '"instrument": "SILICA-ASM v2", "override_fired": true, '
+        '"override_rule_codes": ["haemoptysis_now"], "scored_tier": "ORANGE", '
+        '"tier": "RED"}'
+    )
+    db.commit()
+    db.close()
+
+    factors = client.get("/api/referrals/lookup/SG-V2RSN").json()["contributing_factors"]
+    assert "Red-flag answer recorded: haemoptysis_now" in factors
+    assert "Worse than this worker's previous screening" in factors
+    assert "Raised from ORANGE to RED before referral" in factors
+
+
+def test_a_legacy_list_still_passes_through(client):
+    """Any row written before this, and v1 rows, hold a plain list."""
+    db = _session(client)
+    referral = _v2_referral(db, code="SG-V2LEG")
+    referral.contributing_reasons = '["Cough three weeks or more"]'
+    db.commit()
+    db.close()
+
+    body = client.get("/api/referrals/lookup/SG-V2LEG").json()
     assert body["contributing_factors"] == ["Cough three weeks or more"]
+
+
+def test_malformed_reasons_do_not_break_the_page(client):
+    """A clerk must get the facility and the deadline even if this column is
+    unreadable. It is context, not the point of the page."""
+    db = _session(client)
+    referral = _v2_referral(db, code="SG-V2BAD")
+    referral.contributing_reasons = "not json at all"
+    db.commit()
+    db.close()
+
+    response = client.get("/api/referrals/lookup/SG-V2BAD")
+    assert response.status_code == 200
+    assert response.json()["contributing_factors"] == []
 
 
 def test_attendance_can_be_confirmed_on_a_v2_referral(client):

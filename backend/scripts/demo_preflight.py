@@ -202,16 +202,58 @@ def step_referral(base: str) -> str | None:
     if not is_local():
         check("attendance confirmation (skipped: database is not local)", True)
         return code
+
+    # **Deliberately not Miner 2's code.** Confirming attendance is a write,
+    # and the runbook has you confirm Miner 2's referral live in the room. The
+    # first version of this check used his code, so running the preflight
+    # before the demonstration consumed the very thing the demonstration
+    # performs -- the live confirmation would then 409. A separate seeded
+    # referral is used instead, and Miner 2's is left untouched.
+    spare = _spare_referral_code(exclude=code)
+    if not check("a spare referral to test attendance on", bool(spare),
+                 spare or "none found"):
+        return code
     try:
-        status, _ = _post(f"{base}/api/referrals/lookup/{code}/confirm-attendance")
-        check(f"attendance confirmed for {code}", status in (200, 409),
-              "409 means it was already confirmed, which is also fine")
+        status, _ = _post(f"{base}/api/referrals/lookup/{spare}/confirm-attendance")
+        check(f"attendance confirmed for {spare} (not Miner 2's)",
+              status in (200, 409),
+              "409 means a previous preflight already used it, which is fine")
     except urllib.error.HTTPError as exc:
-        check(f"attendance confirmed for {code}", exc.code == 409,
+        check(f"attendance confirmed for {spare} (not Miner 2's)", exc.code == 409,
               f"HTTP {exc.code} (409 = already attended)")
     except Exception as exc:                                  # noqa: BLE001
-        check(f"attendance confirmed for {code}", False, f"{type(exc).__name__}: {exc}")
+        check(f"attendance confirmed for {spare}", False, f"{type(exc).__name__}: {exc}")
+
+    try:
+        _, body = _get(f"{base}/api/referrals/lookup/{code}")
+        check("Miner 2's referral is still unattended, ready for the demo",
+              body.get("status") != "attended" and not body.get("attended_at"),
+              f"status={body.get('status')} — reset it with "
+              f"scripts/seed_demo_local.py --wipe if it has been consumed")
+    except Exception as exc:                                  # noqa: BLE001
+        check("Miner 2's referral still unattended", False, f"{type(exc).__name__}: {exc}")
     return code
+
+
+def _spare_referral_code(exclude: str | None) -> str | None:
+    """Any other open demonstration referral, for the attendance write."""
+    import database
+    from sqlalchemy import select
+
+    from db_models import Referral
+
+    db = database.get_fresh_session()
+    try:
+        for referral in db.scalars(
+            select(Referral)
+            .where(Referral.result_id.isnot(None), Referral.status == "open")
+            .order_by(Referral.id)
+        ).all():
+            if referral.referral_code != exclude:
+                return referral.referral_code
+        return None
+    finally:
+        db.close()
 
 
 # ─────────────────────────────────────────── 4. the dashboard panels

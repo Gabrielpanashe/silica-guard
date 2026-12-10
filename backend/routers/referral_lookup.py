@@ -51,6 +51,64 @@ def _get_referral_by_code(db: Session, code: str, action: str) -> Referral:
     return referral
 
 
+def _reasons_for_display(raw: str | None) -> list[str]:
+    """Render `referrals.contributing_reasons` into lines a clerk can read.
+
+    **The column does not hold what its name suggests**, which is why the
+    first version of this fix returned 500 on real data while passing its own
+    unit test. `services/referrals_v2.py` writes a **provenance dictionary** —
+    tier, scored tier, condition, whether an override fired and which, whether
+    the person deteriorated, and the instrument version — not a list of
+    human-readable reasons:
+
+        {"condition": "silicosis", "deterioration_changed": false,
+         "instrument": "SILICA-ASM v2", "override_fired": false,
+         "override_rule_codes": [], "scored_tier": "ORANGE", "tier": "ORANGE"}
+
+    `ReferralLookupOut.contributing_factors` is a `list[str]`, so handing
+    Pydantic that dict is a validation error. The test fixture had invented a
+    list, so the test asserted an assumption rather than the schema — the
+    live preflight is what found it.
+
+    Rendered rather than dumped, because the audience is a hospital clerk
+    deciding what to look for, not an engineer reading provenance. The raw
+    dictionary stays in the database for the audit trail, and the provenance
+    view (`GET /api/v2/referrals/{code}`) serves it in full to an
+    authenticated caller.
+
+    Both shapes are accepted: a list passes through, for any row written
+    before this and for v1 rows.
+    """
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+
+    if isinstance(parsed, list):
+        return [str(item) for item in parsed]
+    if not isinstance(parsed, dict):
+        return []
+
+    lines: list[str] = []
+    codes = parsed.get("override_rule_codes") or []
+    if parsed.get("override_fired") and codes:
+        lines.append("Red-flag answer recorded: " + ", ".join(str(c) for c in codes))
+    elif parsed.get("override_fired"):
+        lines.append("Red-flag answer recorded")
+    if parsed.get("deterioration_changed"):
+        lines.append("Worse than this worker's previous screening")
+    scored, tier = parsed.get("scored_tier"), parsed.get("tier")
+    if scored and tier and scored != tier:
+        lines.append(f"Raised from {scored} to {tier} before referral")
+    if parsed.get("condition"):
+        lines.append(f"Screened for: {parsed['condition']}")
+    if parsed.get("instrument"):
+        lines.append(f"Instrument: {parsed['instrument']}")
+    return lines
+
+
 def _lookup_v2(db: Session, referral: Referral) -> ReferralLookupOut:
     """A referral keyed to a `screening_results` row rather than to a v1
     screening.
@@ -101,12 +159,7 @@ def _lookup_v2(db: Session, referral: Referral) -> ReferralLookupOut:
             site_row = db.get(Site, session.site_id)
             site = site_row.name if site_row else None
 
-    reasons: list[str] = []
-    if referral.contributing_reasons:
-        try:
-            reasons = json.loads(referral.contributing_reasons)
-        except (TypeError, ValueError):
-            reasons = []
+    reasons = _reasons_for_display(referral.contributing_reasons)
 
     return ReferralLookupOut(
         referral_code=referral.referral_code,

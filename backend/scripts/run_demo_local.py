@@ -119,6 +119,62 @@ def start_database() -> None:
     raise SystemExit("database did not become ready in 60s")
 
 
+SQLITE_PATH = BACKEND / "demo_local.db"
+SQLITE_URL = f"sqlite:///{SQLITE_PATH.as_posix()}"
+
+
+def build_sqlite(assume_yes: bool) -> str:
+    """The no-Docker fallback, and it is a fallback rather than an equal.
+
+    The schema is built with `init_db()` -> `create_all()`, which is exactly
+    how the pytest suite builds its database, so it is a well-exercised path.
+    What it does **not** do is run the Alembic migrations, so it proves
+    nothing about the migration chain -- `create_all()` creates a missing
+    table and can never add a missing column, which is the distinction that
+    took production down on 2 November.
+
+    For a demonstration that is an acceptable trade: the demonstration shows
+    the instrument, the engine and the referral loop, none of which care how
+    the tables were created. Use Docker when it is available.
+    """
+    print()
+    print("  SQLITE FALLBACK — no Docker")
+    print(f"  file  : {SQLITE_PATH}")
+    print("  note  : schema from create_all(), NOT from the migrations.")
+    print()
+    if not assume_yes:
+        answer = input("  type 'yes' to build it here: ").strip()
+        if answer != "yes":
+            raise SystemExit("not confirmed; nothing was created")
+
+    env = dict(os.environ, DATABASE_URL=SQLITE_URL)
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import database; database.init_db(); print('schema created')"],
+        cwd=BACKEND, env=env,
+    )
+    if result.returncode != 0:
+        raise SystemExit("could not build the SQLite schema")
+
+    # The instrument has to be loaded by hand: migration 0011 is what loads
+    # it on the Postgres path, and this path skipped the migrations.
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import pathlib, yaml, database;"
+         "from services import instrument_store;"
+         "doc=yaml.safe_load(pathlib.Path('../clinical/instruments/SILICA-ASM-v1.yaml')"
+         ".read_text(encoding='utf-8'));"
+         "db=database.get_fresh_session();"
+         "instrument_store.load(db, doc); db.commit(); db.close();"
+         "print('SILICA-ASM v1 loaded')"],
+        cwd=BACKEND, env=env,
+    )
+    if result.returncode != 0:
+        print("  warning: the instrument did not load; the simulator will 404",
+              file=sys.stderr)
+    return SQLITE_URL
+
+
 def migrate(assume_yes: bool) -> None:
     print()
     print("  ABOUT TO RUN MIGRATIONS")
@@ -152,8 +208,8 @@ def _wait_for(url: str, seconds: int = 60) -> bool:
     return False
 
 
-def start_api() -> subprocess.Popen:
-    env = dict(os.environ, DATABASE_URL=DATABASE_URL, AUTO_SEED_ON_BOOT="false")
+def start_api(database_url: str = DATABASE_URL) -> subprocess.Popen:
+    env = dict(os.environ, DATABASE_URL=database_url, AUTO_SEED_ON_BOOT="false")
     print(f"api       : starting uvicorn on http://127.0.0.1:{API_PORT}")
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "main:app",
@@ -207,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true",
                         help="skip the migration confirmation (for demo_preflight)")
     parser.add_argument("--no-dashboard", action="store_true")
+    parser.add_argument("--sqlite", action="store_true",
+                        help="no Docker: build a local SQLite file instead. "
+                             "Skips the migration chain -- see build_sqlite().")
     args = parser.parse_args(argv)
 
     if args.stop:
@@ -214,9 +273,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return status()
 
-    start_database()
-    migrate(assume_yes=args.yes)
-    api = start_api()
+    if args.sqlite:
+        database_url = build_sqlite(assume_yes=args.yes)
+    else:
+        start_database()
+        migrate(assume_yes=args.yes)
+        database_url = DATABASE_URL
+    api = start_api(database_url)
     dashboard = None if args.no_dashboard else start_dashboard()
 
     print()
@@ -225,6 +288,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"    API docs       http://127.0.0.1:{API_PORT}/docs")
     print(f"    dashboard      http://127.0.0.1:{DASHBOARD_PORT}/index.html")
     print(f"    simulator      open tools/demo/simulator.html in a browser")
+    print()
+    print(f"  seed and simulator both need:")
+    print(f"    set DATABASE_URL={database_url}")
     print()
     print("  next:  python scripts/seed_demo_local.py")
     print("  then:  python scripts/demo_preflight.py")
