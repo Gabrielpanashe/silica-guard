@@ -51,34 +51,119 @@ def _get_referral_by_code(db: Session, code: str, action: str) -> Referral:
     return referral
 
 
+def _lookup_v2(db: Session, referral: Referral) -> ReferralLookupOut:
+    """A referral keyed to a `screening_results` row rather than to a v1
+    screening.
+
+    **This route returned 500 for every one of these until 10 December 2026.**
+    It read `referral.screening.tier` and `referral.miner.name`, and on a v2
+    referral both of those relationships are null -- `screening_id` and
+    `miner_id` are empty and `result_id`/`person_id` carry the keys instead.
+    So the first attribute raised `AttributeError` and FastAPI turned it into
+    an Internal Server Error.
+
+    That is the same structural mismatch that silently killed the referral
+    cascade (`services/referral_cascade_v2.py`), found the same way: by
+    running a v2 referral through a v1 code path. Here it was worse than a
+    silent skip. **This is the hospital-facing page** -- the one a clerk opens
+    to confirm a worker attended, which is the single step that makes referral
+    completion measurable rather than assumed, and referral completion is the
+    metric the whole system is judged on. A 500 here means the loop cannot be
+    closed at all.
+
+    Two deliberate differences from the v1 response, neither of them a
+    limitation of the data:
+
+      **No name.** v1 returns `miner.name` from a plaintext column. A
+      `Person`'s name is encrypted and §8.2 separates identity from clinical
+      content; this endpoint is **unauthenticated** by design, because
+      hospital staff have no login. Returning a decrypted name here would
+      make a six-character code space a name-harvesting endpoint. The
+      participant code is what the worker carries on his card, and it is what
+      the clerk needs to match him.
+
+      **No advice line.** It would have to come from the content store, and no
+      patient-facing string is approved yet (item 1.6b). Absent rather than
+      invented.
+    """
+    from db_models import Person, ScreeningResult, ScreeningSession
+
+    result = db.get(ScreeningResult, referral.result_id)
+    session = db.get(ScreeningSession, result.session_id) if result else None
+    person = db.get(Person, referral.person_id) if referral.person_id else None
+
+    site = None
+    if session is not None:
+        site = session.site_text
+        if site is None and session.site_id is not None:
+            from db_models import Site
+
+            site_row = db.get(Site, session.site_id)
+            site = site_row.name if site_row else None
+
+    reasons: list[str] = []
+    if referral.contributing_reasons:
+        try:
+            reasons = json.loads(referral.contributing_reasons)
+        except (TypeError, ValueError):
+            reasons = []
+
+    return ReferralLookupOut(
+        referral_code=referral.referral_code,
+        tier=result.tier if result else "UNKNOWN",
+        status=referral.status,
+        deadline=format_datetime(referral.deadline),
+        # Not a name. See the docstring.
+        miner_name=(person.participant_code if person else "participant code unavailable"),
+        mine_site=site,
+        facility_name=referral.facility.name if referral.facility else referral.hospital,
+        advice_line=None,
+        contributing_factors=reasons,
+        attended_at=format_datetime(referral.attended_at),
+    )
+
+
 @router.get("/referrals/lookup/{code}", response_model=ReferralLookupOut)
 def lookup_referral(code: str, db: Session = Depends(get_db)):
     referral = _get_referral_by_code(db, code, "referral.read")
-    screening = referral.screening
-    miner = referral.miner
-    contributing_factors = (
-        json.loads(screening.ai_contributing_factors) if screening.ai_contributing_factors else []
-    )
-    out = ReferralLookupOut(
-        referral_code=referral.referral_code,
-        tier=screening.tier,
-        status=referral.status,
-        deadline=format_datetime(referral.deadline),
-        miner_name=miner.name,
-        mine_site=miner.mine_site,
-        facility_name=referral.facility.name if referral.facility else referral.hospital,
-        advice_line=screening.advice_line,
-        contributing_factors=contributing_factors,
-        attended_at=format_datetime(referral.attended_at),
-    )
+
+    if referral.result_id is not None:
+        out = _lookup_v2(db, referral)
+    else:
+        screening = referral.screening
+        miner = referral.miner
+        contributing_factors = (
+            json.loads(screening.ai_contributing_factors)
+            if screening and screening.ai_contributing_factors else []
+        )
+        out = ReferralLookupOut(
+            referral_code=referral.referral_code,
+            tier=screening.tier if screening else "UNKNOWN",
+            status=referral.status,
+            deadline=format_datetime(referral.deadline),
+            miner_name=miner.name if miner else "unknown",
+            mine_site=miner.mine_site if miner else None,
+            facility_name=referral.facility.name if referral.facility else referral.hospital,
+            advice_line=screening.advice_line if screening else None,
+            contributing_factors=contributing_factors,
+            attended_at=format_datetime(referral.attended_at),
+        )
     # Written after the response is built, so a row exists only for a read
-    # that actually returned a record. `person_id` stays empty: this is a v1
-    # referral keyed to a `miners` row and that column means a `persons` id,
-    # which item 1.11 maps.
+    # that actually returned a record.
+    #
+    # `tier` is taken from the response rather than from `screening.tier`,
+    # which is what it read until 10 December: on a v2 referral there is no
+    # screening, so that raised `UnboundLocalError` here even after the
+    # response itself was fixed. Reading the field off `out` means this line
+    # cannot care which shape produced it.
+    #
+    # `person_id` stays empty for a v1 referral, which is keyed to a `miners`
+    # row while that column means a `persons` id — item 1.11 maps them.
     audit.record(
         db, audit.FACILITY_LOOKUP, "referral.read",
         object_type="referral", object_id=referral.referral_code,
-        details={"tier": screening.tier, "status": referral.status},
+        details={"tier": out.tier, "status": referral.status},
+        person_id=referral.person_id,
     )
     db.commit()
     return out
