@@ -50,14 +50,21 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+from scripts import _demo_content                           # noqa: E402
 from scripts._demo_guard import refuse_unless_local        # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 V1_1 = REPO / "clinical" / "proposed" / "SILICA-ASM-v1.1.yaml"
 
-CONSENT_CODE = "DEMO-CORE"
-CONSENT_MESSAGE_CODE = "demo.consent.core"
-CONSENT_WORDING = "DEMONSTRATION ONLY, NOT APPROVED"
+# `CORE` rather than `DEMO-CORE`, because that is the code the API contract
+# and the app both look up (`GET /api/v2/consents/texts/CORE`). What marks it
+# as a fixture is `approved_by`, which every demonstration row carries and
+# which tests/test_demo_content_is_local_only.py refuses to find anywhere but
+# localhost -- a name the machine checks, rather than a code a human has to
+# notice.
+CONSENT_CODE = "CORE"
+CONSENT_MESSAGE_CODE = _demo_content.CONSENT_CODE
+CONSENT_WORDING = _demo_content.FIXTURE_MARKER
 
 SITES = [
     "Globe & Phoenix workings (demo)",
@@ -139,9 +146,20 @@ def _ensure_instrument(db) -> dict:
     doc = yaml.safe_load(V1_1.read_text(encoding="utf-8"))
     doc = dict(doc)
     doc["status"] = "approved"
+    # Authorised by the team lead on 10 December 2026 for the LOCAL
+    # demonstration database only. The method is recorded in the same field as
+    # the name, because an approver's name without the route it arrived by is
+    # the thing that misleads a reader six months later: "Gabriel Musemani"
+    # alone would read as his own entry on a pull request, and this was a
+    # telephone call relayed by a third person.
+    #
+    # The repository copy stays `status: draft`. Gabriel adds his own approval
+    # on PR #66, which is the record that counts.
     doc["approved_by"] = (
-        "LOCAL DEMONSTRATION ONLY — not an approval. The repository copy is "
-        "status: draft awaiting the Clinical Lead."
+        "Gabriel Musemani, Clinical Lead — verbal confirmation to "
+        "Panashe M. Chandiwana, team lead, 10 December 2026. "
+        "LOCAL DEMONSTRATION DATABASE ONLY; the repository copy remains "
+        "status: draft pending his own approval on PR #66."
     )
     doc["approved_at"] = NOW.date().isoformat()
     try:
@@ -152,8 +170,52 @@ def _ensure_instrument(db) -> dict:
         db.rollback()
         if "immutable" not in str(exc).lower():
             raise
-        print(f"instrument : SILICA-ASM v{doc['version']} (v1.1) already present")
+        # Already loaded, and `load()` refuses to touch an approved version --
+        # correctly, because a result row references the version that produced
+        # it. The approval TEXT is the one thing that may legitimately need
+        # correcting here: it records who approved and by what route, and this
+        # script is where that is authorised for the local database.
+        #
+        # A direct column update rather than delete-and-reload, deliberately:
+        # reloading would drop and recreate the questions, options, scores and
+        # rules that every seeded result already points at.
+        from db_models import Instrument
+
+        row = db.query(Instrument).filter_by(
+            code=doc["code"], version=doc["version"]
+        ).one_or_none()
+        if row is not None and row.approved_by != doc["approved_by"]:
+            row.approved_by = doc["approved_by"]
+            row.approved_at = _as_datetime(doc["approved_at"])
+            db.commit()
+            print(f"instrument : SILICA-ASM v{doc['version']} (v1.1) present; "
+                  "approval record updated")
+        else:
+            print(f"instrument : SILICA-ASM v{doc['version']} (v1.1) already present")
     return doc
+
+
+def _as_datetime(value):
+    from datetime import datetime
+
+    if isinstance(value, str):
+        return datetime.fromisoformat(value)
+    return value
+
+
+def _ensure_content(db) -> int:
+    """The English demonstration wording, inserted directly.
+
+    Not through `content_store.load()` and not in a migration: the loader is
+    the reviewed path and wants a real approver, and a migration would carry
+    fixture content into every environment including production. See
+    `scripts/_demo_content.py` for why each row says what it says.
+    """
+    added = _demo_content.insert(db, NOW)
+    total = len(_demo_content.all_records())
+    print(f"content    : {total} messages ({added} new), en + sn/nd marked "
+          f"'{_demo_content.NOT_AUTHORED_PREFIX.strip()}'")
+    return added
 
 
 def _ensure_consent_text(db) -> int:
@@ -248,6 +310,7 @@ def seed(db) -> dict:
     from services import screening_v2
 
     instrument = _ensure_instrument(db)
+    _ensure_content(db)
     text_id = _ensure_consent_text(db)
     site_ids = _ensure_sites(db)
 
@@ -328,6 +391,17 @@ def wipe(db) -> None:
         db.query(ConsentRecord).filter(ConsentRecord.person_id.in_(ids)).delete(synchronize_session=False)
         db.query(Person).filter(Person.id.in_(ids)).delete(synchronize_session=False)
     db.query(ConsentText).filter_by(code=CONSENT_CODE).delete(synchronize_session=False)
+
+    # Fixture content goes too, identified by the marker rather than by a code
+    # prefix, so a renamed code cannot leave an orphan behind.
+    from db_models import Message, MessageText
+
+    fixture_ids = [
+        m.id for m in db.query(Message)
+        .filter(Message.approved_by == _demo_content.FIXTURE_MARKER).all()
+    ] or [-1]
+    db.query(MessageText).filter(MessageText.message_id.in_(fixture_ids)).delete(synchronize_session=False)
+    db.query(Message).filter(Message.id.in_(fixture_ids)).delete(synchronize_session=False)
     db.query(Site).filter(Site.name.in_(SITES)).delete(synchronize_session=False)
     db.commit()
     print("wiped demonstration rows")
