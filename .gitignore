@@ -26,3 +26,6 @@ Thumbs.db
 
 # Claude Code local settings (personal, not shared)
 .claude/settings.local.json
+
+# Demonstration artefacts generated on a laptop, not committed.
+tools/demo/cached_summary.json

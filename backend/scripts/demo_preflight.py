@@ -1,0 +1,304 @@
+"""Check the demonstration end to end before anyone is in the room.
+
+    python scripts/demo_preflight.py                       # localhost
+    python scripts/demo_preflight.py --base-url http://...  # anywhere
+
+Exits non-zero on any failure, so it can gate the morning. It checks the
+things that would be visible and embarrassing, in the order the runbook
+performs them:
+
+  1. health, and that the active instrument is the one the demo expects
+  2. the three demonstration miners through the real rules engine, with the
+     levels docs/DEMO_RUNBOOK.md promises -- including Miner 3's escalation
+  3. referral lookup, and attendance confirmation on Miner 2's code
+  4. every v2 dashboard panel endpoint
+  5. the cached aggregate summary
+
+**Read-only except step 3**, which confirms attendance on one demonstration
+referral and is the one write the demonstration itself performs. It is
+skipped unless the database is local, so pointing this at a deployed instance
+cannot change a referral.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.request
+
+BACKEND = pathlib.Path(__file__).resolve().parent.parent
+REPO = BACKEND.parent
+sys.path.insert(0, str(BACKEND))
+
+# The same .env the API loads, so the prototype account's password is found
+# the same way rather than being passed on a command line into shell history.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(BACKEND / ".env")
+except ImportError:                                           # pragma: no cover
+    pass
+
+CACHED_SUMMARY = REPO / "tools" / "demo" / "cached_summary.json"
+SIMULATOR = "http://127.0.0.1:8090"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+EXPECTED_INSTRUMENT = ("SILICA-ASM", 2)      # v1.1
+
+BASE = {
+    "EXPOSURE_DURATION": "1_to_5y", "COUGH": "none", "SPUTUM": "none",
+    "BREATHLESSNESS": "none", "CHEST_PAIN": "none", "CONSTITUTIONAL": "no",
+    "HAEMOPTYSIS": "never", "PPE_USE": "always", "PAST_LUNG_HISTORY": "none",
+    "FATIGUE": "none",
+}
+
+
+def answers(**over):
+    out = dict(BASE)
+    out.update(over)
+    return out
+
+
+MINERS = [
+    ("Miner 1 — under a year, no symptoms, PPE always",
+     "DEMOM001", answers(EXPOSURE_DURATION="under_1y", PPE_USE="always"), 1, False),
+    ("Miner 2 — cough three weeks or more",
+     "", answers(EXPOSURE_DURATION="1_to_5y", COUGH="3w_or_more", PPE_USE="sometimes"), 3, False),
+    ("Miner 3 — returning, breathlessness worsened",
+     "DEMOM003", answers(EXPOSURE_DURATION="6_to_10y", BREATHLESSNESS="flat_own_pace",
+                         PPE_USE="sometimes"), 4, True),
+]
+
+results: list[tuple[bool, str, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> bool:
+    results.append((ok, name, detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  — {detail}" if detail else ""))
+    return ok
+
+
+def _get(url: str, timeout: int = 20, token: str | None = None):
+    request = urllib.request.Request(url)
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.status, json.loads(response.read() or b"null")
+
+
+def _post(url: str, payload: dict | None = None, timeout: int = 20):
+    data = json.dumps(payload or {}).encode()
+    request = urllib.request.Request(url, data=data, method="POST")
+    request.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.status, json.loads(response.read() or b"null")
+
+
+def is_local() -> bool:
+    return any(h in os.environ.get("DATABASE_URL", "") for h in LOCAL_HOSTS)
+
+
+# ───────────────────────────────────────────────────────────── 1. health
+
+def step_health(base: str) -> None:
+    print("\n1. health and the active instrument")
+    try:
+        status, body = _get(f"{base}/api/health?recheck=1", timeout=120)
+        check("API healthy", status == 200 and body.get("status") == "ok", json.dumps(body))
+        check("database up", body.get("database") == "up")
+        check("schema current", body.get("schema") == "ok")
+    except Exception as exc:                                  # noqa: BLE001
+        check("API healthy", False, f"{type(exc).__name__}: {exc}")
+        return
+
+    try:
+        status, body = _get(f"{base}/api/v2/instrument/active?channel=app")
+        code, version = body.get("code"), body.get("version")
+        check(
+            f"active instrument is {EXPECTED_INSTRUMENT[0]} v{EXPECTED_INSTRUMENT[1]} (v1.1)",
+            (code, version) == EXPECTED_INSTRUMENT,
+            f"got {code} v{version}",
+        )
+        check("ten questions", len(body.get("channel_questions") or body.get("questions") or []) == 10)
+    except Exception as exc:                                  # noqa: BLE001
+        check("active instrument readable", False, f"{type(exc).__name__}: {exc}")
+
+
+# ──────────────────────────────────────────────── 2. the three miners
+
+def step_miners() -> None:
+    print("\n2. the three demonstration miners, through the rules engine")
+    try:
+        _get(f"{SIMULATOR}/api/instrument", timeout=10)
+    except Exception as exc:                                  # noqa: BLE001
+        check("simulator reachable", False,
+              f"start it: python tools/demo/demo_server.py ({type(exc).__name__})")
+        return
+    check("simulator reachable", True)
+
+    for name, person, answer_set, expected_level, expect_deterioration in MINERS:
+        try:
+            _, body = _post(f"{SIMULATOR}/api/score", {
+                "participant_code": person, "answers": answer_set, "channel": "app",
+            })
+            result = body["results"][0]
+            ok = result["level"] == expected_level
+            detail = f"Level {result['level']}, expected {expected_level}"
+            check(name, ok, "" if ok else detail)
+            if expect_deterioration:
+                check("  Miner 3 raised by deterioration",
+                      result["deterioration"]["changed"] and result["scored_level"] == 3,
+                      f"scored Level {result['scored_level']}, "
+                      f"deterioration={result['deterioration']['changed']}")
+            check(f"  provenance recorded for {name.split(' —')[0]}",
+                  bool(result["provenance"]["instrument_code"]
+                       and result["provenance"]["method"]))
+        except Exception as exc:                              # noqa: BLE001
+            check(name, False, f"{type(exc).__name__}: {exc}")
+
+
+# ──────────────────────────────────── 3. referral lookup and attendance
+
+def step_referral(base: str) -> str | None:
+    print("\n3. referral lookup and attendance confirmation")
+    code = None
+    try:
+        import database
+        from sqlalchemy import select
+
+        from db_models import Person, Referral, ScreeningResult, ScreeningSession
+
+        db = database.get_fresh_session()
+        try:
+            person = db.scalar(select(Person).where(Person.participant_code == "DEMOM002"))
+            referral = db.scalar(
+                select(Referral)
+                .join(ScreeningResult, Referral.result_id == ScreeningResult.id)
+                .join(ScreeningSession, ScreeningResult.session_id == ScreeningSession.id)
+                .where(ScreeningSession.person_id == person.id)
+            )
+            code = referral.referral_code if referral else None
+        finally:
+            db.close()
+    except Exception as exc:                                  # noqa: BLE001
+        check("Miner 2's referral code found", False, f"{type(exc).__name__}: {exc}")
+        return None
+
+    if not check("Miner 2's referral code found", bool(code), code or "none"):
+        return None
+
+    try:
+        status, body = _get(f"{base}/api/referrals/lookup/{code}")
+        check(f"lookup {code} returns 200", status == 200,
+              f"facility={body.get('facility_name')} deadline={body.get('deadline')}")
+    except Exception as exc:                                  # noqa: BLE001
+        check(f"lookup {code}", False, f"{type(exc).__name__}: {exc}")
+        return code
+
+    if not is_local():
+        check("attendance confirmation (skipped: database is not local)", True)
+        return code
+    try:
+        status, _ = _post(f"{base}/api/referrals/lookup/{code}/confirm-attendance")
+        check(f"attendance confirmed for {code}", status in (200, 409),
+              "409 means it was already confirmed, which is also fine")
+    except urllib.error.HTTPError as exc:
+        check(f"attendance confirmed for {code}", exc.code == 409,
+              f"HTTP {exc.code} (409 = already attended)")
+    except Exception as exc:                                  # noqa: BLE001
+        check(f"attendance confirmed for {code}", False, f"{type(exc).__name__}: {exc}")
+    return code
+
+
+# ─────────────────────────────────────────── 4. the dashboard panels
+
+def step_dashboard(base: str) -> None:
+    print("\n4. v2 dashboard panels")
+    token = None
+    try:
+        # The prototype accounts key on EMAIL, not a short username, and the
+        # password defaults to "change-me" when CIMAS_PASSWORD is unset
+        # (routers/auth.py). They also self-disarm the moment a real `users`
+        # row exists, which is why this reports rather than asserts: on a
+        # database with real users the right answer is a real account.
+        _, body = _post(f"{base}/api/auth/login", {
+            "email": os.environ.get("CIMAS_EMAIL", "cimas@silicaguard.health"),
+            "password": os.environ.get("CIMAS_PASSWORD", "change-me"),
+        })
+        token = body.get("access_token") or body.get("token")
+    except Exception:                                         # noqa: BLE001
+        pass
+    check("a token for the Bearer panels", bool(token),
+          "prototype account; without it the Bearer panels are unauthenticated"
+          if not token else "")
+
+    for period in ("today", "week", "month"):
+        try:
+            status, body = _get(f"{base}/api/v2/dashboard/{period}", token=token)
+            counts = body.get("conditions") or body.get("by_condition") or body
+            check(f"GET /api/v2/dashboard/{period}", status == 200,
+                  json.dumps(counts)[:110])
+        except Exception as exc:                              # noqa: BLE001
+            check(f"GET /api/v2/dashboard/{period}", False, f"{type(exc).__name__}: {exc}")
+
+    try:
+        status, body = _get(f"{base}/api/v2/persons/DEMOM004/sessions", token=token)
+        sessions = body.get("sessions") or []
+        check("GET /api/v2/persons/DEMOM004/sessions (level history)",
+              status == 200 and len(sessions) >= 2, f"{len(sessions)} sessions")
+    except Exception as exc:                                  # noqa: BLE001
+        check("GET /api/v2/persons/{code}/sessions", False, f"{type(exc).__name__}: {exc}")
+
+
+# ───────────────────────────────────────────── 5. the cached summary
+
+def step_summary() -> None:
+    print("\n5. cached aggregate summary")
+    if not check("cached_summary.json exists", CACHED_SUMMARY.exists(),
+                 "" if CACHED_SUMMARY.exists() else "run tools/demo/cache_summary.py"):
+        return
+    payload = json.loads(CACHED_SUMMARY.read_text(encoding="utf-8"))
+    check("it has text", bool(payload.get("text")))
+    check("it records which source produced it", bool(payload.get("source")),
+          payload.get("source", ""))
+    check("its inputs are aggregates only",
+          set(payload.get("inputs", {})) == {
+              "total_screened", "high_risk_count", "referral_completion_rate",
+              "tier_distribution", "site_breakdown"},
+          "no individual record is passed to the model")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    args = parser.parse_args(argv)
+
+    base = args.base_url.rstrip("/")
+    print(f"preflight against {base}")
+    print(f"database          {os.environ.get('DATABASE_URL', '(unset)').split('@')[-1]}")
+    print(f"local             {is_local()}")
+
+    step_health(base)
+    step_miners()
+    step_referral(base)
+    step_dashboard(base)
+    step_summary()
+
+    failed = [(name, detail) for ok, name, detail in results if not ok]
+    print(f"\n{'=' * 64}")
+    print(f"{len(results) - len(failed)}/{len(results)} checks passed")
+    if failed:
+        print("\nFAILED:")
+        for name, detail in failed:
+            print(f"  - {name}" + (f": {detail}" if detail else ""))
+        return 1
+    print("\nready.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
