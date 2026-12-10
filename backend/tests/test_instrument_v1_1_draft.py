@@ -136,12 +136,25 @@ def _ids(profiles):
     return [p["name"] for p in profiles["profiles"]]
 
 
-@pytest.mark.parametrize("index", range(40))
+def _profile_cases() -> list:
+    """Read the profiles at collection time so the parametrisation is exact.
+
+    This used to be `range(40)` with a skip for indices past the end, which
+    produced thirteen skips in every run. A suite with unexplained skips
+    invites exactly the wrong question, and "padding" is a poor answer --
+    especially in a file whose job is to pin clinical behaviour.
+    """
+    document = _load(PROFILES)
+    return [(i, p["name"]) for i, p in enumerate(document["profiles"])]
+
+
+@pytest.mark.parametrize(
+    "index", [i for i, _ in _profile_cases()],
+    ids=[name for _, name in _profile_cases()],
+)
 def test_profile(index, doc, profiles):
     """Every profile, one test each, so a failure names the answer set."""
     cases = profiles["profiles"]
-    if index >= len(cases):
-        pytest.skip("no such profile")
     profile = cases[index]
     expect = profile["expect"]
 
