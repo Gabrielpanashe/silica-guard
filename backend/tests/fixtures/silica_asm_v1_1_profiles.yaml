@@ -1,0 +1,560 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  SILICA-ASM v1.1 regression fixtures — DRAFT, awaiting the Clinical Lead.
+#
+#  `status: draft`, matching the instrument. The instrument classifies nobody
+#  while it is a draft, so these fixtures gate no release — which is why the
+#  approval gate exempts them, exactly as it exempts the synthetic example.
+#  **Approving the instrument requires approving these in the same change**,
+#  and a gate now asserts that rather than trusting it.
+#
+#  Every expectation was derived by hand from the four level definitions in
+#  the Clinical Lead's specification, then checked against the engine. The
+#  level sets are his; the profiles are the transcriber's reading of them.
+#
+#  Coverage: all four levels, all eight safety rules, both deterioration
+#  directions, the no-tier partial session, and the three demo miners in
+#  docs/DEMO_RUNBOOK.md.
+# ─────────────────────────────────────────────────────────────────────────────
+
+instrument: SILICA-ASM
+version: 2
+status: draft
+notes: >-
+  The baseline profile is under a year of exposure, respirator always worn,
+  and every symptom negative. Each profile changes only what it names, so a
+  reader can see which answer moved the level.
+
+profiles:
+
+  # ══ Level 1 ═════════════════════════════════════════════════════════════
+  - name: "demo-miner-1 — under a year, no symptoms, PPE always"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: GREEN
+      tiers: { silicosis: GREEN }
+      overrides: []
+      deterioration_changed: false
+
+  - name: "Level 1 — long exposure but the respirator is always worn"
+    answers:
+      EXPOSURE_DURATION: over_10y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: GREEN
+      tiers: { silicosis: GREEN }
+      overrides: []
+
+  # ══ Level 2 ═════════════════════════════════════════════════════════════
+  - name: "Level 2 — a year or more of exposure with the respirator only sometimes"
+    answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  - name: "Level 2 — cough under three weeks, nothing else"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: under_3w
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  - name: "Level 2 — clear sputum only"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: clear
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  - name: "Level 2 — mild fatigue, which in v1 was the two-level conflict"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: mild
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  # ══ Level 3 ═════════════════════════════════════════════════════════════
+  - name: "demo-miner-2 — one to five years, cough three weeks or more, PPE sometimes"
+    answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: 3w_or_more
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: "Level 3 — discoloured sputum"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: discoloured
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: "Level 3 — breathless walking on the flat at own pace"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: flat_own_pace
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: "Level 3 — moderate chest pain"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: moderate
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: "Level 3 — TB treated and completed, which v1 could not tell from current treatment"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: tb_treated
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: "Level 3 — haemoptysis in the past, not now"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: past
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  # ══ Level 4 — all seven clinical safety rules ═══════════════════════════
+  - name: "Level 4 — haemoptysis now"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: now
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: GREEN }
+      overrides: [haemoptysis_now]
+
+  - name: "Level 4 — constitutional symptoms, the TB co-screen"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "yes"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: GREEN }
+      overrides: [constitutional_symptoms]
+
+  - name: "Level 4 — marked decline in stamina"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: marked
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      overrides: [fatigue_marked]
+
+  - name: "Level 4 RESTORED — breathless at rest or getting dressed (Level 3 in v1)"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: rest_or_dressing
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      # GREEN, not ORANGE: the Level 3 rule covers breathlessness when
+      # hurrying, uphill or on the flat -- "at rest or getting dressed" is
+      # Level 4 only, so no tier rule matches it and the safety rule is what
+      # produces the level. Asserting the scored tier is how that stays
+      # visible.
+      scored_tiers: { silicosis: GREEN }
+      overrides: [breathlessness_at_rest]
+
+  - name: "Level 4 RESTORED — severe chest pain (Level 3 in v1)"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: severe
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      overrides: [chest_pain_severe]
+
+  - name: "Level 4 RESTORED — on TB treatment now (Level 3 in v1)"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: tb_current
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      overrides: [tb_treatment_now]
+
+  - name: "Level 4 RESTORED — other diagnosed chronic lung condition (Level 3 in v1)"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: other_chronic
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      overrides: [other_chronic_lung_condition]
+
+  # ══ an override outranks a tier rule, and runs last ═════════════════════
+  - name: "A red flag outranks a Level 3 symptom and is applied after it"
+    answers:
+      EXPOSURE_DURATION: over_10y
+      COUGH: 3w_or_more
+      SPUTUM: discoloured
+      BREATHLESSNESS: flat_own_pace
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: now
+      PPE_USE: never
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: ORANGE }
+      overrides: [haemoptysis_now]
+
+  # ══ deterioration ═══════════════════════════════════════════════════════
+  - name: "demo-miner-3 — breathlessness worsened from hurrying to the flat: Level 3 raised to Level 4"
+    answers:
+      EXPOSURE_DURATION: 6_to_10y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: flat_own_pace
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    previous_answers:
+      EXPOSURE_DURATION: 6_to_10y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: hurrying_or_uphill
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: ORANGE }
+      overrides: []
+      deterioration_changed: true
+
+  - name: "Deterioration — a new cough raises Level 1 to Level 2"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: under_3w
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    previous_answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      scored_tiers: { silicosis: YELLOW }
+      overrides: []
+      deterioration_changed: true
+
+  - name: "Deterioration does not fire when every tracked answer is unchanged"
+    answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: under_3w
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    previous_answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: under_3w
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+      deterioration_changed: false
+
+  - name: "Improvement is not deterioration — a cough that has resolved does not escalate"
+    answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    previous_answers:
+      EXPOSURE_DURATION: 1_to_5y
+      COUGH: 3w_or_more
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: sometimes
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+      deterioration_changed: false
+
+  - name: "Deterioration is capped at Level 4 and cannot exceed it"
+    answers:
+      EXPOSURE_DURATION: over_10y
+      COUGH: 3w_or_more
+      SPUTUM: discoloured
+      BREATHLESSNESS: rest_or_dressing
+      CHEST_PAIN: severe
+      CONSTITUTIONAL: "yes"
+      HAEMOPTYSIS: now
+      PPE_USE: never
+      PAST_LUNG_HISTORY: tb_current
+      FATIGUE: marked
+    previous_answers:
+      EXPOSURE_DURATION: over_10y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: never
+      PPE_USE: never
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      deterioration_changed: true
+
+  # ══ unknown is never a negative ═════════════════════════════════════════
+  - name: "Haemoptysis answered unknown — escalated, not read as never"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+      HAEMOPTYSIS: unknown
+      PPE_USE: always
+      PAST_LUNG_HISTORY: none
+      FATIGUE: none
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      scored_tiers: { silicosis: GREEN }
+      overrides: [unknown_red_flag_escalates]
+
+  # ══ a partial session produces no tier at all ═══════════════════════════
+  - name: "Four questions unanswered — no tier, not a provisional one"
+    answers:
+      EXPOSURE_DURATION: under_1y
+      COUGH: none
+      SPUTUM: none
+      BREATHLESSNESS: none
+      CHEST_PAIN: none
+      CONSTITUTIONAL: "no"
+    expect:
+      incomplete: true

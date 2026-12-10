@@ -1,0 +1,415 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  SILICA-ASM version 1.1 — DRAFT, FOR THE CLINICAL LEAD'S APPROVAL.
+#
+#  `status: draft`, so `instrument_store.read_active()` keeps selecting v1 and
+#  this version classifies nobody. Approving it is one action: set
+#  `status: approved`, add `approved_by` and `approved_at`, and run the one
+#  command in the pull request. Nothing else changes.
+#
+#  Built to the specification supplied by the team leader on 10 December 2026,
+#  which is Gabriel's. Transcribed exactly: the four grade sets, the four
+#  level definitions, the six tracked answers and the five citations are his
+#  words turned into rules, not reinterpreted.
+#
+#  WHAT CHANGES FROM v1, IN ONE PLACE
+#
+#  1. THE FOUR DOWNGRADES ARE REVERSED. Severe breathlessness, severe chest
+#     pain, current TB treatment and another diagnosed chronic lung condition
+#     return to Level 4 with a 48-hour referral. They were Level 3 in v1.
+#     Checked against SILICA-ASM-v1.REVIEW-NOTES.md: the four named there and
+#     the four named in the specification match one-for-one. No mismatch.
+#
+#  2. THE SYMPTOM QUESTIONS ARE GRADED, which fixes three separate v1
+#     problems at once. The Q10 two-tier conflict is gone: FATIGUE now has
+#     `mild` for Level 2 and `marked` for Level 4, so one answer no longer
+#     places a miner in two levels. And v1's single bundled
+#     `PAST_PULMONARY_HISTORY: yes` is split four ways, which restores the
+#     current-versus-completed TB distinction that v1 lost — review-notes
+#     conflict 4.
+#
+#  3. DETERIORATION IS ON, and it needed scores to work at all. `_deterioration`
+#     detects worsening as a move to a HIGHER-SCORING answer, so v1's scoreless
+#     design left module two of four inert. The six tracked questions now carry
+#     scores — and those scores are ORDINAL RANKS of the grades the
+#     specification itself lists in order, nothing more. **No tier rule reads a
+#     score.** They exist so "worse than last time" is computable, and they are
+#     deliberately not clinical weights, because no weighting was supplied and
+#     inventing one would be inventing clinical content.
+#
+#  4. THE LEVEL 4 WINDOW IS 48 HOURS, not v1's 24. The v1 prose said "24 to 48
+#     hours" and 24 was recorded as the tighter end; this specification says 48
+#     plainly.
+#
+#  STILL OUTSTANDING, and marked: every citation is a draft pending the
+#  Clinical Lead's confirmation, and no patient-facing wording exists in any
+#  language. This version can classify and still cannot speak to anybody.
+# ─────────────────────────────────────────────────────────────────────────────
+
+code: SILICA-ASM
+version: 2
+status: draft
+
+# Deliberately absent: `approved_by`, `approved_at`. They are what the
+# Clinical Lead adds in the same change that sets `status: approved`.
+
+# `version: 2` is the integer the schema and the database use; the clinical
+# name for it is v1.1. The format's version is an ordinal, so "1.1" cannot be
+# stored as one — and v1 is approved and therefore immutable, so a change is
+# always a new version (§8.3). The file is named for the clinical label and
+# `ruleset_version` below carries it, so a result can be read back either way.
+supersedes: 1
+
+conditions:
+  - silicosis
+
+blocks:
+  - code: exposure
+    title_message_code: silica.block.exposure.title
+  - code: symptoms
+    title_message_code: silica.block.symptoms.title
+  - code: red_flags
+    title_message_code: silica.block.redflags.title
+  - code: history
+    title_message_code: silica.block.history.title
+
+questions:
+
+  # 1 ──────────────────────────────────────────────────────────────────────
+  - code: EXPOSURE_DURATION
+    block: exposure
+    clinical_label: Duration of active dust exposure in mining, drilling or crushing
+    response_type: single_select
+    label_message_code: silica.q.exposure_duration
+    tracked_for_trajectory: false      # monotonic; it can only ever increase
+    options:
+      - { value: under_1y,  label_message_code: silica.q.exposure_duration.under_1y }
+      - { value: 1_to_5y,   label_message_code: silica.q.exposure_duration.1_to_5y }
+      - { value: 6_to_10y,  label_message_code: silica.q.exposure_duration.6_to_10y }
+      - { value: over_10y,  label_message_code: silica.q.exposure_duration.over_10y }
+      - { value: unknown,   label_message_code: silica.q.exposure_duration.unknown, is_unknown: true }
+    citation: "Moyo et al. 2021 and 2022, IJERPH — draft, pending clinical confirmation."
+
+  # 2 ──────────────────────────────────────────────────────────────────────
+  - code: COUGH
+    block: symptoms
+    clinical_label: Cough, by duration
+    response_type: single_select
+    label_message_code: silica.q.cough
+    tracked_for_trajectory: true
+    options:
+      - { value: none,        label_message_code: silica.q.cough.none }
+      - { value: under_3w,    label_message_code: silica.q.cough.under_3w }
+      - { value: 3w_or_more,  label_message_code: silica.q.cough.3w_or_more }
+      - { value: unknown,     label_message_code: silica.q.cough.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: none,       score: 0 }
+      - { condition: silicosis, value: under_3w,   score: 1 }
+      - { condition: silicosis, value: 3w_or_more, score: 2 }
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  # 3 ──────────────────────────────────────────────────────────────────────
+  - code: SPUTUM
+    block: symptoms
+    clinical_label: Sputum production and character
+    response_type: single_select
+    label_message_code: silica.q.sputum
+    tracked_for_trajectory: true
+    options:
+      - { value: none,        label_message_code: silica.q.sputum.none }
+      - { value: clear,       label_message_code: silica.q.sputum.clear }
+      - { value: discoloured, label_message_code: silica.q.sputum.discoloured }
+      - { value: unknown,     label_message_code: silica.q.sputum.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: none,        score: 0 }
+      - { condition: silicosis, value: clear,       score: 1 }
+      - { condition: silicosis, value: discoloured, score: 2 }
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  # 4 ──────────────────────────────────────────────────────────────────────
+  - code: BREATHLESSNESS
+    block: symptoms
+    clinical_label: Exertional breathlessness, graded on the Modified Medical Research Council scale
+    response_type: single_select
+    label_message_code: silica.q.breathlessness
+    tracked_for_trajectory: true
+    options:
+      - { value: none,                label_message_code: silica.q.breathlessness.none }
+      - { value: hurrying_or_uphill,  label_message_code: silica.q.breathlessness.hurrying_or_uphill }
+      - { value: flat_own_pace,       label_message_code: silica.q.breathlessness.flat_own_pace }
+      - { value: rest_or_dressing,    label_message_code: silica.q.breathlessness.rest_or_dressing }
+      - { value: unknown,             label_message_code: silica.q.breathlessness.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: none,               score: 0 }
+      - { condition: silicosis, value: hurrying_or_uphill, score: 1 }
+      - { condition: silicosis, value: flat_own_pace,      score: 2 }
+      - { condition: silicosis, value: rest_or_dressing,   score: 3 }
+    citation: "Modified Medical Research Council breathlessness scale — draft, pending clinical confirmation."
+
+  # 5 ──────────────────────────────────────────────────────────────────────
+  - code: CHEST_PAIN
+    block: symptoms
+    clinical_label: Chest pain or tightness, by severity
+    response_type: single_select
+    label_message_code: silica.q.chest_pain
+    tracked_for_trajectory: true
+    options:
+      - { value: none,     label_message_code: silica.q.chest_pain.none }
+      - { value: mild,     label_message_code: silica.q.chest_pain.mild }
+      - { value: moderate, label_message_code: silica.q.chest_pain.moderate }
+      - { value: severe,   label_message_code: silica.q.chest_pain.severe }
+      - { value: unknown,  label_message_code: silica.q.chest_pain.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: none,     score: 0 }
+      - { condition: silicosis, value: mild,     score: 1 }
+      - { condition: silicosis, value: moderate, score: 2 }
+      - { condition: silicosis, value: severe,   score: 3 }
+    citation: "Howlett et al. 2023 systematic review — draft, pending clinical confirmation."
+
+  # 6 ──────────────────────────────────────────────────────────────────────
+  - code: CONSTITUTIONAL
+    block: red_flags
+    clinical_label: Constitutional symptoms — unexplained weight loss, night sweats or fever
+    response_type: single_select
+    label_message_code: silica.q.constitutional
+    tracked_for_trajectory: false
+    options:
+      - { value: "no",    label_message_code: silica.q.constitutional.no }
+      - { value: "yes",   label_message_code: silica.q.constitutional.yes }
+      - { value: unknown, label_message_code: silica.q.constitutional.unknown, is_unknown: true }
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  # 7 ──────────────────────────────────────────────────────────────────────
+  - code: HAEMOPTYSIS
+    block: red_flags
+    clinical_label: Haemoptysis — blood-stained sputum or frank blood
+    response_type: single_select
+    label_message_code: silica.q.haemoptysis
+    tracked_for_trajectory: true
+    options:
+      - { value: never,   label_message_code: silica.q.haemoptysis.never }
+      - { value: past,    label_message_code: silica.q.haemoptysis.past }
+      - { value: now,     label_message_code: silica.q.haemoptysis.now }
+      - { value: unknown, label_message_code: silica.q.haemoptysis.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: never, score: 0 }
+      - { condition: silicosis, value: past,  score: 1 }
+      - { condition: silicosis, value: now,   score: 2 }
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  # 8 ──────────────────────────────────────────────────────────────────────
+  - code: PPE_USE
+    block: exposure
+    clinical_label: Use of an N95 or particulate respirator during high-dust work
+    response_type: single_select
+    label_message_code: silica.q.ppe
+    tracked_for_trajectory: false
+    options:
+      - { value: always,    label_message_code: silica.q.ppe.always }
+      - { value: sometimes, label_message_code: silica.q.ppe.sometimes }
+      - { value: never,     label_message_code: silica.q.ppe.never }
+      - { value: unknown,   label_message_code: silica.q.ppe.unknown, is_unknown: true }
+    citation: "Knight et al. 2020, BMC Public Health — draft, pending clinical confirmation."
+
+  # 9 ──────────────────────────────────────────────────────────────────────
+  # v1 asked this as one yes/no, which lost the difference between a man on
+  # treatment today and a man treated years ago. Four grades restore it.
+  - code: PAST_LUNG_HISTORY
+    block: history
+    clinical_label: Past pulmonary history
+    response_type: single_select
+    label_message_code: silica.q.past_lung_history
+    tracked_for_trajectory: false
+    options:
+      - { value: none,          label_message_code: silica.q.past_lung_history.none }
+      - { value: tb_treated,    label_message_code: silica.q.past_lung_history.tb_treated }
+      - { value: tb_current,    label_message_code: silica.q.past_lung_history.tb_current }
+      - { value: other_chronic, label_message_code: silica.q.past_lung_history.other_chronic }
+      - { value: unknown,       label_message_code: silica.q.past_lung_history.unknown, is_unknown: true }
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  # 10 ─────────────────────────────────────────────────────────────────────
+  # The v1 conflict was here: one yes/no used by Tier 2 for "minor fatigue"
+  # and by Tier 4 for "severe progressive decline". Graded, it resolves.
+  - code: FATIGUE
+    block: red_flags
+    clinical_label: Decline in physical stamina or work capacity over six months
+    response_type: single_select
+    label_message_code: silica.q.fatigue
+    tracked_for_trajectory: true
+    options:
+      - { value: none,    label_message_code: silica.q.fatigue.none }
+      - { value: mild,    label_message_code: silica.q.fatigue.mild }
+      - { value: marked,  label_message_code: silica.q.fatigue.marked }
+      - { value: unknown, label_message_code: silica.q.fatigue.unknown, is_unknown: true }
+    scores:
+      - { condition: silicosis, value: none,   score: 0 }
+      - { condition: silicosis, value: mild,   score: 1 }
+      - { condition: silicosis, value: marked, score: 2 }
+    citation: "Howlett et al. 2023 systematic review — draft, pending clinical confirmation."
+
+# Level 4 is expressed as safety rules rather than as a tier rule, so that it
+# runs LAST — after the tier rules and after any deterioration escalation —
+# and can only raise. That is the specification's own "overrides run last and
+# can only raise", and it means no earlier step and no trajectory can be the
+# final word on a red flag.
+safety_rules:
+  - code: haemoptysis_now
+    forces_tier: RED
+    predicate: { answer: HAEMOPTYSIS, in: [now] }
+    label: Haemoptysis now
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  - code: constitutional_symptoms
+    forces_tier: RED
+    predicate: { answer: CONSTITUTIONAL, in: ["yes"] }
+    label: Constitutional symptoms — weight loss, night sweats or fever
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  - code: fatigue_marked
+    forces_tier: RED
+    predicate: { answer: FATIGUE, in: [marked] }
+    label: Marked decline in stamina over six months
+    citation: "Howlett et al. 2023 systematic review — draft, pending clinical confirmation."
+
+  # ── the four restored from v1's downgrade ────────────────────────────────
+  - code: breathlessness_at_rest
+    forces_tier: RED
+    predicate: { answer: BREATHLESSNESS, in: [rest_or_dressing] }
+    label: Breathless at rest or getting dressed — restored to Level 4 from v1
+    citation: "Modified Medical Research Council breathlessness scale — draft, pending clinical confirmation."
+
+  - code: chest_pain_severe
+    forces_tier: RED
+    predicate: { answer: CHEST_PAIN, in: [severe] }
+    label: Severe chest pain — restored to Level 4 from v1
+    citation: "Howlett et al. 2023 systematic review — draft, pending clinical confirmation."
+
+  - code: tb_treatment_now
+    forces_tier: RED
+    predicate: { answer: PAST_LUNG_HISTORY, in: [tb_current] }
+    label: On tuberculosis treatment now — restored to Level 4 from v1
+    citation: "WHO consolidated guidelines on TB screening 2021 — draft, pending clinical confirmation."
+
+  - code: other_chronic_lung_condition
+    forces_tier: RED
+    predicate: { answer: PAST_LUNG_HISTORY, in: [other_chronic] }
+    label: Other diagnosed chronic lung condition — restored to Level 4 from v1
+    citation: "Howlett et al. 2023 systematic review — draft, pending clinical confirmation."
+
+  # An unanswered question is never scored as a negative (§12.2 item 10). The
+  # specification says to follow the existing partial-session rules, and those
+  # are two: a session missing any applicable answer produces NO tier at all
+  # (`partial_session_may_produce_tier: false` below), and an answer given
+  # explicitly as unknown escalates rather than reading as absent. This rule
+  # is the second. Its tier is engineering, not clinical — confirm it.
+  - code: unknown_red_flag_escalates
+    forces_tier: ORANGE
+    predicate:
+      any:
+        - { unknown: HAEMOPTYSIS }
+        - { unknown: CONSTITUTIONAL }
+        - { unknown: FATIGUE }
+        - { unknown: BREATHLESSNESS }
+        - { unknown: CHEST_PAIN }
+        - { unknown: PAST_LUNG_HISTORY }
+    label: A red-flag question answered "unknown" is escalated, not treated as absent
+    citation: "Engineering rule from Master Reference §12.2 item 10, not a clinical threshold. Confirm the level."
+
+# Descending priority; first match wins. "The highest matching level applies."
+tier_rules:
+
+  # ── Level 3: referral within 14 days ────────────────────────────────────
+  - condition: silicosis
+    tier: ORANGE
+    priority: 30
+    predicate:
+      any:
+        - { answer: COUGH,             in: [3w_or_more] }
+        - { answer: SPUTUM,            in: [discoloured] }
+        - { answer: BREATHLESSNESS,    in: [hurrying_or_uphill, flat_own_pace] }
+        - { answer: CHEST_PAIN,        in: [mild, moderate] }
+        - { answer: PAST_LUNG_HISTORY, in: [tb_treated] }
+        - { answer: HAEMOPTYSIS,       in: [past] }
+    label: Core chronic symptoms, past haemoptysis, or completed TB treatment
+    citation: "WHO consolidated guidelines on TB screening 2021; Moyo et al. 2021 and 2022, IJERPH — draft, pending clinical confirmation."
+
+  # ── Level 2: re-screen in 3 months ──────────────────────────────────────
+  - condition: silicosis
+    tier: YELLOW
+    priority: 20
+    predicate:
+      any:
+        - all:
+            - { answer: EXPOSURE_DURATION, in: [1_to_5y, 6_to_10y, over_10y] }
+            - { answer: PPE_USE,           in: [sometimes, never] }
+        - { answer: COUGH,   in: [under_3w] }
+        - { answer: SPUTUM,  in: [clear] }
+        - { answer: FATIGUE, in: [mild] }
+    label: A year or more of unprotected exposure, or a mild isolated symptom
+    citation: "Knight et al. 2020, BMC Public Health; Moyo et al. 2021 and 2022, IJERPH — draft, pending clinical confirmation."
+
+  # ── Level 1: everything else ────────────────────────────────────────────
+  # Unconditionally true, so every level raises from a reachable baseline.
+  # v1 learned this the hard way: its Level 1 rule excluded anyone with a red
+  # flag, and a miner whose only finding was haemoptysis matched no rule at
+  # all and the engine produced NO tier.
+  - condition: silicosis
+    tier: GREEN
+    priority: 10
+    predicate:
+      any:
+        - { answer: COUGH, in: [none, under_3w, 3w_or_more] }
+        - { unknown: COUGH }
+    label: Baseline — nothing reached a higher level
+    citation: "Specification's 'Level 1, rescreen in 12 months: everything else' — draft, pending clinical confirmation."
+
+intervals:
+  - { condition: silicosis, tier: GREEN,  rescreen_days: 365, referral_window_hours: null }
+  - { condition: silicosis, tier: YELLOW, rescreen_days: 90,  referral_window_hours: null }
+  - { condition: silicosis, tier: ORANGE, rescreen_days: 90,  referral_window_hours: 336 }
+  - { condition: silicosis, tier: RED,    rescreen_days: null, referral_window_hours: 48 }
+
+unknown_handling:
+  unknown_score: 0
+  refused_score: 0
+  partial_session_may_produce_tier: false
+  notes: >-
+    Two rules, and the specification asks for both. A session that has not
+    answered every applicable question produces NO tier at all rather than a
+    provisional one. An answer given explicitly as unknown is scored as zero
+    but remains testable as a predicate, so the `unknown_red_flag_escalates`
+    safety rule raises it rather than letting absence read as a negative.
+    The scores here are inert for tier purposes: no tier rule reads a score.
+
+limitations:
+  - This version is a DRAFT and has not been clinically approved. While its status is draft, read_active() continues to select version 1 and this version classifies nobody.
+  - >-
+    Every citation is a draft pending the Clinical Lead's confirmation. The
+    five sources were supplied as a list rather than mapped question by
+    question, so the mapping below is the transcriber's and needs checking.
+  - >-
+    No patient-facing wording exists in any language. The format carries
+    message codes; the words are item 1.6b and need English, Shona and
+    Ndebele through the content store. This version can classify and cannot
+    speak to anybody.
+  - >-
+    The scores on the six tracked questions are ordinal ranks of the grades
+    the specification lists in order, so that "worse than last time" is
+    computable. They are not clinical weights, none was supplied, and no tier
+    rule reads them.
+  - >-
+    It asks ten symptom and exposure questions and performs no measurement
+    and no imaging. It does not diagnose silicosis or tuberculosis, and it
+    cannot detect asymptomatic early disease — the limitation
+    docs/VALIDATION.md identifies as probably the largest determinant of
+    sensitivity, and the one the Clinical Lead is asked to state in his own
+    words.
+
+notes: >-
+  SILICA-ASM v1.1, drafted 10 December 2026 to the Clinical Lead's
+  specification. Reverses v1's four Level 4 downgrades, grades the symptom
+  questions, resolves v1's FATIGUE two-level conflict and its bundled past
+  pulmonary history, and switches longitudinal deterioration on by giving the
+  six tracked questions ordinal scores. Level 4 is expressed as safety rules
+  so it runs last and can only raise. Awaiting the Clinical Lead's approval
+  on the pull request.
