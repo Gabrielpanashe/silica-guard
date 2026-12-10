@@ -3,7 +3,8 @@ import {
   ScrollView, ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import * as Crypto from 'expo-crypto';
 import { StatusBar } from 'expo-status-bar';
 import { colours, light, typography, spacing, radius, riskConfig } from '../theme';
 import { offlineScore } from './QuestionScreen';
@@ -47,6 +48,11 @@ export default function ResultScreen({ navigation, route }) {
   // screen if it can't load. Absent entirely in the offline-fallback path
   // (no way to look anything up without the backend).
   const [history, setHistory] = useState([]);
+
+  // One id for this screening, created when the screen opens and reused if
+  // it has to be queued — the same id on every attempt is what makes a v2
+  // replay safe. (v1 ignores it.)
+  const sessionUuid = useRef(Crypto.randomUUID());
 
   useEffect(() => { runScreening(); }, []);
 
@@ -167,7 +173,9 @@ export default function ResultScreen({ navigation, route }) {
       // navigated away. Never lets a queueing failure (e.g. storage full)
       // affect the result already on screen.
       try {
-        await queueOfflineScreening({ miner, answers, screened_by: 'VHW' });
+        await queueOfflineScreening({
+          miner, answers, screened_by: 'VHW', client_session_uuid: sessionUuid.current,
+        });
         setQueued(true);
       } catch (queueErr) {
         console.warn('Could not queue offline screening for sync:', queueErr.message);
