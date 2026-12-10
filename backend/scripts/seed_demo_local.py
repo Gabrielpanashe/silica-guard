@@ -132,6 +132,22 @@ PEOPLE = [
     ("M016", "Chenai Dziva", 0, [(10, answers(EXPOSURE_DURATION="under_1y", PPE_USE="always"))]),
     ("M017", "Tonderai Mujuru", 1, [(9, answers(FATIGUE="marked"))]),
     ("M018", "Vimbai Chola", 2, [(8, answers(BREATHLESSNESS="rest_or_dressing"))]),
+
+    # A twin of Miner 3, for `scripts/demo_preflight.py` to screen instead of
+    # Miner 3 himself. Same single visit nine weeks ago, breathless only when
+    # hurrying -- so the preflight can verify the deterioration escalation
+    # end to end over USSD without performing Miner 3's second visit, which
+    # is the one the demonstration performs in the room.
+    #
+    # The preflight consumed Miner 3's trajectory before this existed: it ran
+    # him through USSD, which created his second session, and the simulator
+    # check that followed then had nothing left to deteriorate from. A check
+    # that consumes what it is checking is the third time that pattern has
+    # appeared in this script -- the referral, the outbox and now this.
+    ("M019", "Preflight Twin", 1, [
+        (9, answers(EXPOSURE_DURATION="6_to_10y", BREATHLESSNESS="hurrying_or_uphill",
+                    PPE_USE="sometimes")),
+    ]),
 ]
 
 #: Referral end states to distribute over the referrals that get created.

@@ -284,19 +284,34 @@ def process_due(
     db: Session,
     now: datetime | None = None,
     sender: Callable[[str, str | None, str], bool] | None = None,
+    only_ids: list[int] | None = None,
 ) -> OutboxRun:
-    """Attempt every notification that is due. Never raises."""
+    """Attempt every notification that is due. Never raises.
+
+    `only_ids` narrows the run to specific rows. The scheduler never passes
+    it; it exists because `scripts/demo_preflight.py` exercises a full
+    failure-and-retry cycle on a scratch row, and without it the probe
+    processed **every** queued alert and marked the seeded ones sent --
+    destroying the queued state the demonstration is about to show. A check
+    that consumes what it is checking is the same mistake as a preflight that
+    confirmed the referral the demonstration performs.
+    """
     now = now or _utcnow()
     run = OutboxRun()
     send = guarded_sender(sender)
 
     run.reclaimed = _reclaim_stale(db, now)
 
+    conditions = [
+        NotificationOutbox.status == "queued",
+        NotificationOutbox.next_attempt_at <= now,
+    ]
+    if only_ids is not None:
+        conditions.append(NotificationOutbox.id.in_(only_ids or [-1]))
+
     due_ids = db.scalars(
-        select(NotificationOutbox.id).where(
-            NotificationOutbox.status == "queued",
-            NotificationOutbox.next_attempt_at <= now,
-        ).order_by(NotificationOutbox.id)
+        select(NotificationOutbox.id).where(*conditions)
+        .order_by(NotificationOutbox.id)
     ).all()
 
     if not due_ids:

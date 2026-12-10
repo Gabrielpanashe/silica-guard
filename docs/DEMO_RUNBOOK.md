@@ -18,7 +18,7 @@ call happens in the room.
 
 ## 0. Startup, in order
 
-Open three terminals in `C:\Users\Panashe\Desktop\Projects\silicaguard`.
+Four terminals in `C:\Users\Panashe\Desktop\Projects\silicaguard`.
 
 **Terminal 1 — database, migrations, API, dashboard**
 
@@ -28,193 +28,255 @@ cd backend
 python scripts\run_demo_local.py
 ```
 
-It prints the target host and **asks you to type `yes`** before it migrates.
-The host must read `127.0.0.1:55432`. If it reads anything else, stop.
+It prints the target host and **waits for you to type `yes`** before any
+migration. The host must read `127.0.0.1:55432`. If it reads anything else,
+stop.
 
-Leave it running. It serves:
+It then prints four `set` lines and the laptop's LAN address. **Copy those
+four lines** — the other terminals need them.
 
 | | |
 |---|---|
 | API | `http://127.0.0.1:8000` |
+| API, from the phone | `http://<lan>:8000` |
 | Dashboard | `http://127.0.0.1:8080/index.html` |
 
-**Terminal 2 — demonstration data (first run only)**
-
-```
-cd backend
-.\venv\Scripts\activate
-set DATABASE_URL=postgresql+psycopg://silicaguard:demo-only-not-a-secret@127.0.0.1:55432/silicaguard_demo
-python scripts\seed_demo_local.py
-```
-
-Expect: 18 people, 21 sessions, 21 results, 13 referrals, 2 already
-deteriorating. Re-running is safe; `--wipe` starts clean.
-
-**Terminal 3 — the simulator**
-
-```
-cd backend
-.\venv\Scripts\activate
-set DATABASE_URL=postgresql+psycopg://silicaguard:demo-only-not-a-secret@127.0.0.1:55432/silicaguard_demo
-python ..\tools\demo\demo_server.py
-```
-
-Then **run the preflight before anyone arrives**:
-
-```
-python scripts\demo_preflight.py
-```
-
-**It must print `27/27 checks passed` and `ready.`** If any check fails, go to §6.
-
-It is safe to run repeatedly: it confirms attendance on a *spare* seeded
-referral and then checks that **Miner 2's code is still unattended**, so it
-never consumes the confirmation you perform in the room.
-
-**If Docker will not start** — it stopped once on this machine on 10 December
-— there is a fallback that needs nothing installed:
+**If Docker will not start** — it stopped once on this machine on 10 December:
 
 ```
 python scripts\run_demo_local.py --sqlite
 ```
 
-It builds the schema the way the test suite does rather than by running the
-migrations, so it proves nothing about the migration chain. Everything the
-demonstration shows works on it. Then re-run the seed and the preflight with
-the `DATABASE_URL` it prints.
+Builds the schema the way the test suite does rather than by running the
+migrations. Everything the demonstration shows works on it.
+
+**Terminal 2 — demonstration data**
+
+Paste the four `set` lines, then:
+
+```
+python scripts\seed_demo_local.py --wipe
+```
+
+Expect **19 people, 22 sessions, 14 referrals, 2 already deteriorating**, and
+`content : 65 messages`. `--wipe` is safe and starts clean; it refuses any
+host but localhost.
+
+**Terminal 3 — the simulator**
+
+Paste the four `set` lines, then:
+
+```
+python ..\tools\demo\demo_server.py
+```
+
+**Terminal 4 — the preflight, before anyone arrives**
+
+Paste the four `set` lines, then:
+
+```
+python scripts\demo_preflight.py
+```
+
+**It must print `45/45 checks passed` and `ready.`**
+
+Safe to run as often as you like: it screens a *twin* of Miner 3, confirms
+attendance on a *spare* referral, and sends a *scratch* outbox row — then
+asserts that Miner 3's trajectory, Miner 2's referral and the sixteen queued
+alerts are all still intact for the room. If any check fails, go to §6.
+
+**Phone setup** — only if you are showing the app:
+
+1. Put the phone on the same wifi as the laptop.
+2. Point the app at `http://<lan>:8000` (printed at startup).
+3. Allow the Windows Firewall prompt on **private** networks. If no prompt
+   appeared and the phone cannot connect, in an elevated PowerShell:
+   ```
+   New-NetFirewallRule -DisplayName "SilicaGuard demo API" `
+     -Direction Inbound -LocalPort 8000 -Protocol TCP `
+     -Action Allow -Profile Private
+   ```
+4. **Test from the phone's browser first**: `http://<lan>:8000/api/health`
+   should return JSON. If that fails it is the network or the firewall, not
+   the app.
 
 ---
 
 ## 1. The instrument, as versioned data  *(2 minutes)*
 
-Open `http://127.0.0.1:8000/api/v2/instrument/active?channel=app`.
+`http://127.0.0.1:8000/api/health?recheck=1`
+
+```json
+"active_instrument": {
+  "code": "SILICA-ASM", "version": 2, "questions": 10,
+  "approved_by": "Gabriel Musemani, Clinical Lead — verbal confirmation to ..."
+}
+```
 
 > "These are the clinical rules the system screens against. They are not code
 > — they are data, with a version, an approver and a date. Every result we
-> ever produce records which version produced it, so any result can be
-> explained years later."
+> produce records which version produced it, so any result can be explained
+> years later."
 
-Point at `code`, `version`, `status: approved`, `approved_by`.
+Then `http://127.0.0.1:8000/api/v2/instrument/active?channel=app&language=en`
+to show the ten questions, their options and the wording.
 
-**If asked who approved it:** the Clinical Lead authored the questions and the
-level definitions; this version is `SILICA-ASM v1.1` and is in review on a
-pull request. Say that it is in review. Do not describe it as finally signed.
-
----
-
-## 2. Miner 1 — a healthy worker  *(2 minutes)*
-
-`http://127.0.0.1:8090` → click **Miner 1** → **Score this screening**.
-
-Answers: under 1 year · no symptoms · respirator always.
-
-**Expect: Level 1 (GREEN).** Action: reinforce dust control, re-screen in 12
-months.
-
-> "A young worker, protected, no symptoms. Level 1. He is not referred — he is
-> educated and re-screened in a year. Most workers are this, and a system that
-> refers everybody is as useless as one that refers nobody."
+**If asked who approved it:** Gabriel Musemani, the Clinical Lead, authored the
+questions and the level definitions and confirmed this version by telephone
+today. His own approval is on pull request #66 and the record here says so.
+**Do not describe it as finally signed.**
 
 ---
 
-## 3. Miner 2 — a referral, and the code that closes the loop  *(4 minutes)*
+## 2. USSD — a miner with any handset  *(5 minutes)*
 
-Click **Miner 2** → **Score**.
+`http://127.0.0.1:8000/ussd-simulator`
 
-Answers: 1–5 years · cough three weeks or more · respirator sometimes.
+This is the real webhook path, on v1.1, through the full pipeline: participant
+code, consent, the ten questions from the instrument, then the level.
 
-**Expect: Level 3 (ORANGE).** Action: referral within 14 days.
+### Miner 1 — a healthy worker
+
+| Screen | Enter |
+|---|---|
+| Card code | `DEMOM001` |
+| Consent | `1` |
+| Then, in order | `1 1 1 1 1 1 1 1 1 1` |
+
+**Expect: Level 1.** "No chest problems now. Keep wearing your dust mask..."
+
+### Miner 2 — a referral
+
+| Screen | Enter |
+|---|---|
+| Card code | `0` (no card) |
+| Consent | `1` |
+| Then | `2 3 1 1 1 1 1 2 1 1` |
+
+**Expect: Level 3**, with a referral code on the last screen. Write it down.
 
 > "Cough for more than three weeks. Level 3 — imaging indicated, referral
-> within fourteen days. Now the part nobody else does."
+> within fourteen days."
 
-Open `http://127.0.0.1:8000/api/referrals/lookup/SG-NNKU`.
+### Miner 3 — the same man, twelve weeks later
+
+| Screen | Enter |
+|---|---|
+| Card code | `DEMOM003` |
+| Consent | `1` |
+| Then | `3 1 1 3 1 1 1 2 1 1` |
+
+**Expect: Level 4.** He was breathless only when hurrying nine weeks ago;
+today he is breathless walking on the flat.
+
+> "The rule alone says Level 3. But we have screened this man before, and his
+> breathlessness has moved one grade worse — so the level rises to Level 4,
+> urgent, within 48 hours. A ten-question questionnaire will miss things on any
+> single visit. Comparing a man against himself over time is what catches what
+> the first pass missed."
+
+**Say this once, early:** pressing `2` at the consent screen ends the session
+and records nothing. The system asks, and it accepts no.
+
+---
+
+## 3. The simulator — the same rules, visibly  *(3 minutes)*
+
+`http://127.0.0.1:8090` — presets for all three miners.
+
+Use it to show **what USSD cannot**: the level from the rule, the level after
+trajectory, which answer worsened, the instrument version, the ruleset
+version and the method. That is the provenance panel, and it is the answer to
+"how do you know?".
+
+> "Patient wording is pending approval in English, Shona and Ndebele. These
+> are the Clinical Lead's clinical labels. The words a worker reads are
+> authored and approved separately, none are approved yet, and the system
+> refuses to invent any."
+
+---
+
+## 4. The referral loop closes  *(4 minutes)*
+
+`http://127.0.0.1:8000/api/referrals/lookup/<Miner 2's code>`
 
 > "This is the hospital's page. No login — a clerk has no account. They type
-> the code from the worker's card and see the facility, the deadline, and what
+> the code from the worker's card and see the facility, the deadline and what
 > to look for."
 
-Note: it shows the **participant code, not a name**. Say why:
-
-> "The identity is deliberately separated from the clinical record, and this
-> page is unauthenticated, so it will not hand out names."
+It shows the **participant code, not a name**: identity is separated from the
+clinical record and this page is unauthenticated, so it will not hand out
+names.
 
 Then confirm attendance:
 
 ```
-curl -X POST http://127.0.0.1:8000/api/referrals/lookup/SG-NNKU/confirm-attendance
+curl -X POST http://127.0.0.1:8000/api/referrals/lookup/<code>/confirm-attendance
 ```
 
-> "That is a confirmed attendance — recorded by the facility, not self-reported.
-> This is the only reason we can report a referral completion rate at all. The
-> best published Zimbabwean figure for miners needing follow-up is 73 percent,
-> from the Kunda Nqob'iTB programme. That is the number we have to beat, and we
-> will report whatever we actually get."
+> "A confirmed attendance, recorded by the facility, not self-reported. This is
+> the only reason we can report a referral completion rate at all. The best
+> published Zimbabwean figure for miners needing follow-up is 73 percent. That
+> is the number we have to beat, and we will report whatever we actually get."
 
 ---
 
-## 4. Miner 3 — the same man, twelve weeks later  *(4 minutes)*
+## 5. The referral that is never lost  *(5 minutes — the strongest moment)*
 
-Click **Miner 3** → **Score**.
+**Turn the laptop's wifi off before you start.**
 
-Answers: 6–10 years · breathless **walking on the flat** · respirator
-sometimes. He was screened nine weeks ago, breathless only **when hurrying**.
+1. Screen a Level 3 or 4 miner over USSD (Miner 2's answers are quickest).
+2. Show the alert queued:
+   ```
+   http://127.0.0.1:8000/api/v2/referrals/<new code>
+   ```
+   `"notification": {"status": "queued", "attempts": 0}`
+3. Force an attempt with no connection, in Terminal 4:
+   ```
+   python -c "import database; from services import notification_outbox as o; db=database.get_fresh_session(); print(o.process_due(db))"
+   ```
+   The same endpoint now shows `"attempts": 1` and a `last_error` naming the
+   DNS failure. **Still queued.**
+4. **Turn the wifi back on.** Run the same command again.
+5. `"status": "sent"`, with `sent_at`. The email arrives at
+   **silicaguardzw@gmail.com**.
 
-**Expect: Level 3 from the rule, raised to Level 4 by deterioration.**
+> "On a mine site there is often no signal. A notification is written to a
+> durable outbox before any send is attempted, retried with backoff until it
+> is delivered, and every attempt is recorded with its time and its error. It
+> cannot be sent twice. The facility hears, even if the health worker's phone
+> did not have a bar of signal when the referral was created."
 
-> "The rule alone says Level 3. But we have screened this man before, and his
-> breathlessness has moved one grade worse. So the level is raised by one, to
-> Level 4 — urgent, within 48 hours.
->
-> This is the part that matters most clinically. A ten-question questionnaire
-> will miss things on any single visit. Comparing a man against himself over
-> time is what catches what the first pass missed."
-
-The panel shows: level from the rule, what worsened, the instrument version,
-the ruleset version and the method. That is §7's provenance, on screen.
-
----
-
-## 5. The dashboard  *(4 minutes)*
-
-`http://127.0.0.1:8080/index.html`, in this order:
-
-1. **Headline tiles** — screened, Level 3 and 4, referrals raised, referral
-   completion against the **73 percent** baseline line.
-2. **Referral funnel** — raised → reminded → attended → overdue. All four
-   states are in the data.
-3. **A worker's history** — `DEMOM004`, three screenings, the deterioration
-   marked.
-4. **Aggregate summary** — read from `tools/demo/cached_summary.json`.
-
-> "The summary is computed from counts only — no individual record goes into
-> it. And it is the deterministic version: the system never depends on a model
-> being reachable to tell you what is happening."
-
-**If the dashboard panels are not wired yet**, use the API directly:
-
-```
-http://127.0.0.1:8000/api/v2/dashboard/week
-http://127.0.0.1:8000/api/v2/persons/DEMOM004/sessions
-```
-
-Both need a Bearer token — the preflight obtains one and prints the panels, so
-run it on screen instead.
+**Email goes only to our own address.** The sender refuses any other recipient
+unless an environment variable is deliberately set — a demonstration cannot
+reach a real facility inbox by accident.
 
 ---
 
 ## 6. Fallbacks, step by step
 
+**Every step has one. Nothing here needs the internet except step 5, which is
+about not needing it.**
+
 | If this fails | Do this |
 |---|---|
-| **Database will not start** | `python scripts\run_demo_local.py --status`. If Docker is down: `python scripts\run_demo_local.py --stop` then start again. Last resort: the backup video. |
-| **API will not start** | Check the port: another uvicorn may hold 8000. `Get-NetTCPConnection -LocalPort 8000` then `Stop-Process -Id <pid> -Force`. |
-| **Simulator unreachable** | The three miners' answers and expected levels are in §2–§4. Walk through them on the instrument JSON and say what the rules produce. |
-| **Referral lookup errors** | Use a different seeded code: `SG-57TD` (reminded), `SG-77EL` (attended), `SG-CK52` (overdue). Any of them demonstrates the page. |
-| **Attendance confirmation 409s** | It was already confirmed on a previous run. Say so — it is the duplicate-protection working — and use `SG-PJ4C` instead. |
-| **Dashboard blank** | Use the API endpoints in §5, or the preflight output. |
-| **Aggregate summary missing** | `python ..\tools\demo\cache_summary.py`, or read the text from §7 below. |
-| **Anything else** | The backup video. Say: "I will show you the recording and we can open the system afterwards." |
+| **Docker will not start** | `python scripts\run_demo_local.py --sqlite`. Needs nothing installed. Re-seed and re-run the preflight with the `DATABASE_URL` it prints. |
+| **Database will not come up** | `python scripts\run_demo_local.py --status`, then `--stop` and start again. The container keeps its data across a stop. |
+| **API will not start** | Another uvicorn probably holds the port. `Get-NetTCPConnection -LocalPort 8000` then `Stop-Process -Id <pid> -Force`. |
+| **USSD simulator page is blank** | Drive the handler from Terminal 4 instead — the preflight prints each miner's final screen. Or use the standalone simulator at `:8090`, which exercises the same engine. |
+| **A USSD session gets stuck** | Dial again: session state is in memory and a fresh `sessionId` starts clean. This is a known Phase Two gap and worth saying so if asked. |
+| **`:8090` simulator unreachable** | Everything it shows is in §2 and §3. Walk the answers on the instrument JSON and say what the rules produce. |
+| **Referral lookup errors** | Use another seeded code — the preflight prints one. Any Level 3 or 4 referral demonstrates the page. |
+| **Attendance confirmation 409s** | It was already confirmed. Say so: that is the duplicate protection working. Use a different code. |
+| **The phone cannot reach the API** | Check `http://<lan>:8000/api/health` in the phone's **browser** first. If that fails it is wifi or the firewall — §0 has the rule. Fall back to the USSD simulator, which needs no phone. |
+| **The app misbehaves** | Do not debug it in the room. The USSD flow shows the same instrument, the same engine and the same levels. Say the app is Takudzwa's current work and move on. |
+| **The offline referral moment goes wrong** | The outbox state is visible either way: show `notification.status` and `attempts` on the referral endpoint and explain what the retry does. If the email never arrives, that *is* the queued state — which is the point being made. |
+| **Dashboard blank** | Use the API endpoints directly, or run the preflight on screen: it prints every panel's response. |
+| **Aggregate summary missing** | `python ..\tools\demo\cache_summary.py`, or read §7. |
+| **Anything else** | The backup video. "I will show you the recording and we can open the system afterwards." |
+
+**The one thing not to do**: do not start debugging in front of the room. Every
+step above has a path that still makes the point.
 
 ---
 

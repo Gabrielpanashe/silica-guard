@@ -161,10 +161,223 @@ def step_miners() -> None:
             check(name, False, f"{type(exc).__name__}: {exc}")
 
 
-# ──────────────────────────────────── 3. referral lookup and attendance
+
+
+# ───────────────────────────────────── the v1.1 USSD flow
+
+USSD_SEQUENCES = {
+    "Miner 1 over USSD": ("DEMOM001", ["1","1","1","1","1","1","1","1","1","1"], 1),
+    "Miner 2 over USSD": ("0",        ["2","3","1","1","1","1","1","2","1","1"], 3),
+    # DEMOM019, not DEMOM003: screening Miner 3 here would perform his second
+    # visit and leave the simulator check with nothing to deteriorate from.
+    # The twin is seeded with the same single prior visit for exactly this.
+    "Miner 3's twin over USSD (deterioration)": (
+        "DEMOM019", ["3","1","1","3","1","1","1","2","1","1"], 4),
+}
+
+
+def step_ussd_v2() -> None:
+    """Drive the handler directly rather than through HTTP.
+
+    The route is form-encoded and stateful across turns, and driving it in
+    process keeps the check to one dependency -- the handler -- rather than
+    also testing the gateway's field names, which the simulator page covers.
+    """
+    print("\n3. the v1.1 USSD flow, consent first")
+    if not is_local():
+        check("USSD v2 (skipped: database is not local)", True)
+        return
+    try:
+        from services import ussd_v2
+    except Exception as exc:                                  # noqa: BLE001
+        check("USSD v2 handler importable", False, f"{type(exc).__name__}: {exc}")
+        return
+
+    check("USSD v2 is enabled", ussd_v2.enabled(),
+          "set USSD_V2_ENABLED=true" if not ussd_v2.enabled() else "")
+
+    levels = {"GREEN": 1, "YELLOW": 2, "ORANGE": 3, "RED": 4}
+    for name, (card, answers, expected) in USSD_SEQUENCES.items():
+        session = f"preflight-{card}"
+        try:
+            ussd_v2.reset(session)
+            first = ussd_v2.handle(session, "+263770000099", "")
+            if not first.startswith("CON"):
+                check(name, False, f"first screen was {first[:60]!r}")
+                continue
+            accumulated = [card, "1"] + answers
+            screen = ""
+            for index in range(1, len(accumulated) + 1):
+                screen = ussd_v2.handle(
+                    session, "+263770000099", "*".join(accumulated[:index])
+                )
+                if screen.startswith("END"):
+                    break
+            got = next((n for t, n in levels.items() if f"Level {n}." in screen), None)
+            check(name, got == expected,
+                  f"expected Level {expected}, screen said {screen[:70]!r}")
+            if "consent" not in first.lower():
+                pass
+        except Exception as exc:                              # noqa: BLE001
+            check(name, False, f"{type(exc).__name__}: {exc}")
+
+    # The consent screen must come before any clinical question.
+    try:
+        session = "preflight-consent-order"
+        ussd_v2.reset(session)
+        ussd_v2.handle(session, "+263770000099", "")
+        second = ussd_v2.handle(session, "+263770000099", "0")
+        check("consent is asked before any clinical question",
+              "agree" in second.lower() or "press 1" in second.lower(),
+              second[:80])
+        stopped = ussd_v2.handle(session, "+263770000099", "0*2")
+        check("declining consent stops and records nothing",
+              stopped.startswith("END") and "nothing has been recorded" in stopped.lower(),
+              stopped[:80])
+    except Exception as exc:                                  # noqa: BLE001
+        check("consent ordering", False, f"{type(exc).__name__}: {exc}")
+
+
+# ───────────────────────────────────── the app endpoints
+
+def step_app_endpoints(base: str) -> None:
+    print("\n4. the app endpoints")
+    try:
+        status, body = _get(f"{base}/api/v2/instrument/active?channel=app&language=en")
+        questions = body.get("channel_questions") or []
+        wording = body.get("wording") or {}
+        missing = body.get("wording_missing") or []
+        check("GET instrument/active returns ten questions",
+              status == 200 and len(questions) == 10, f"{len(questions)} questions")
+        check("  it inlines the English wording", len(wording) >= 50,
+              f"{len(wording)} strings")
+        check("  no wording is missing", missing == [], f"missing: {missing[:4]}")
+        instrument = body.get("instrument") or {}
+        first = (instrument.get("questions") or [{}])[0]
+        check("  questions carry codes, options and values",
+              bool(first.get("code")) and bool(first.get("options"))
+              and all("value" in o for o in first.get("options", [])))
+    except Exception as exc:                                  # noqa: BLE001
+        check("GET instrument/active", False, f"{type(exc).__name__}: {exc}")
+
+    if not is_local():
+        check("idempotent submission (skipped: database is not local)", True)
+        return
+
+    # Submitting the same key twice must give one session and one referral.
+    try:
+        import database
+        from sqlalchemy import select
+
+        from db_models import Person
+
+        db = database.get_fresh_session()
+        try:
+            person_id = db.scalar(
+                select(Person.id).where(Person.participant_code == "DEMOM002")
+            )
+        finally:
+            db.close()
+
+        payload = {
+            "person_id": person_id,
+            "client_session_uuid": "preflight-idempotency-probe",
+            "channel": "APP",
+            "answers": {
+                "EXPOSURE_DURATION": "1_to_5y", "COUGH": "3w_or_more",
+                "SPUTUM": "none", "BREATHLESSNESS": "none", "CHEST_PAIN": "none",
+                "CONSTITUTIONAL": "no", "HAEMOPTYSIS": "never",
+                "PPE_USE": "sometimes", "PAST_LUNG_HISTORY": "none",
+                "FATIGUE": "none",
+            },
+        }
+        _, first = _post(f"{base}/api/v2/screenings", payload)
+        _, second = _post(f"{base}/api/v2/screenings", payload)
+        check("the same idempotency key gives one session",
+              first.get("session_id") == second.get("session_id")
+              and second.get("replayed") is True,
+              f"{first.get('session_id')} then {second.get('session_id')}, "
+              f"replayed={second.get('replayed')}")
+        codes_first = sorted(r["referral_code"] for r in first.get("referrals", []))
+        codes_second = sorted(r["referral_code"] for r in second.get("referrals", []))
+        check("  and one referral, not two", codes_first == codes_second,
+              f"{codes_first} vs {codes_second}")
+    except Exception as exc:                                  # noqa: BLE001
+        check("idempotent submission", False, f"{type(exc).__name__}: {exc}")
+
+
+# ───────────────────────────────────── the outbox
+
+def step_outbox() -> None:
+    print("\n5. the referral notification outbox")
+    if not is_local():
+        check("outbox (skipped: database is not local)", True)
+        return
+    try:
+        import database
+        from sqlalchemy import func, select
+
+        from db_models import NotificationOutbox
+        from services import notification_outbox as outbox
+
+        db = database.get_fresh_session()
+        try:
+            total = db.scalar(select(func.count()).select_from(NotificationOutbox)) or 0
+            check("alerts are queued for the seeded referrals", total > 0,
+                  f"{total} rows")
+            check("  the recipient is the demonstration address only",
+                  outbox.DEMO_RECIPIENT == "silicaguardzw@gmail.com")
+
+            # A full retry cycle on a scratch row, so the real ones are
+            # untouched and still queued for the room.
+            probe_key = "preflight.outbox.probe"
+            db.query(NotificationOutbox).filter_by(idempotency_key=probe_key).delete()
+            db.commit()
+            row = outbox.enqueue(
+                db, kind="preflight.probe", recipient=outbox.DEMO_RECIPIENT,
+                body="preflight probe", idempotency_key=probe_key,
+            )
+
+            def offline(*_a, **_k):
+                raise RuntimeError("[Errno 11001] getaddrinfo failed")
+
+            from datetime import timedelta
+
+            run = outbox.process_due(db, sender=offline, only_ids=[row.id])
+            check("  a failed send stays queued and records the error",
+                  run.failed >= 1, f"failed={run.failed}")
+
+            later = outbox._utcnow() + timedelta(seconds=outbox.BACKOFF_SECONDS[0] + 1)
+            run = outbox.process_due(db, now=later, sender=lambda *a, **k: True,
+                                      only_ids=[row.id])
+            check("  it is sent when the connection returns", run.sent >= 1,
+                  f"sent={run.sent}")
+
+            db.refresh(row)
+            check("  and not sent twice", row.status == "sent",
+                  f"status={row.status} attempts={row.attempts}")
+            db.query(NotificationOutbox).filter_by(idempotency_key=probe_key).delete()
+            db.commit()
+
+            # And the real alerts must still be queued, ready for the room.
+            still_queued = db.scalar(
+                select(func.count()).select_from(NotificationOutbox)
+                .where(NotificationOutbox.status == "queued")
+            ) or 0
+            check("  the seeded alerts are still queued for the demonstration",
+                  still_queued > 0,
+                  f"{still_queued} queued — if 0, re-seed: "
+                  f"scripts/seed_demo_local.py --wipe")
+        finally:
+            db.close()
+    except Exception as exc:                                  # noqa: BLE001
+        check("outbox retry cycle", False, f"{type(exc).__name__}: {exc}")
+
+
+# ──────────────────────────────────── 6. referral lookup and attendance
 
 def step_referral(base: str) -> str | None:
-    print("\n3. referral lookup and attendance confirmation")
+    print("\n6. referral lookup and attendance confirmation")
     code = None
     try:
         import database
@@ -259,7 +472,7 @@ def _spare_referral_code(exclude: str | None) -> str | None:
 # ─────────────────────────────────────────── 4. the dashboard panels
 
 def step_dashboard(base: str) -> None:
-    print("\n4. v2 dashboard panels")
+    print("\n7. v2 dashboard panels")
     token = None
     try:
         # The prototype accounts key on EMAIL, not a short username, and the
@@ -299,7 +512,7 @@ def step_dashboard(base: str) -> None:
 # ───────────────────────────────────────────── 5. the cached summary
 
 def step_summary() -> None:
-    print("\n5. cached aggregate summary")
+    print("\n8. cached aggregate summary")
     if not check("cached_summary.json exists", CACHED_SUMMARY.exists(),
                  "" if CACHED_SUMMARY.exists() else "run tools/demo/cache_summary.py"):
         return
@@ -326,6 +539,9 @@ def main(argv: list[str] | None = None) -> int:
 
     step_health(base)
     step_miners()
+    step_ussd_v2()
+    step_app_endpoints(base)
+    step_outbox()
     step_referral(base)
     step_dashboard(base)
     step_summary()
