@@ -1309,6 +1309,17 @@ class NotificationOutbox(Base):
     """
 
     __tablename__ = "notification_outbox"
+    __table_args__ = (
+        # The same closed-set CHECK the migration creates. Declared here too,
+        # because the CI drift gate compares the models against the migrations
+        # and a constraint on one side only is exactly the divergence it
+        # exists to catch -- the same class of mismatch that took production
+        # down on 2 November.
+        CheckConstraint(
+            "status IN ('queued','sending','sent','failed_permanent')",
+            name="ck_outbox_status",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     kind = Column(String, nullable=False)
@@ -1322,7 +1333,7 @@ class NotificationOutbox(Base):
     next_attempt_at = Column(DateTime, index=True)
     claimed_at = Column(DateTime)
     last_error = Column(Text)
-    created_at = Column(DateTime, default=_utcnow, server_default=_NOW)
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=_NOW)
     sent_at = Column(DateTime)
 
 
@@ -1338,7 +1349,7 @@ class NotificationAttempt(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     outbox_id = Column(Integer, nullable=False, index=True)
-    attempted_at = Column(DateTime, default=_utcnow, server_default=_NOW)
+    attempted_at = Column(DateTime, nullable=False, default=_utcnow, server_default=_NOW)
     succeeded = Column(Integer, nullable=False, default=0, server_default=text("0"))
     error = Column(Text)
     duration_ms = Column(Integer)

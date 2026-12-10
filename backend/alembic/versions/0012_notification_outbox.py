@@ -65,7 +65,13 @@ def upgrade() -> None:
         # `sending` is a lease, not a destination: a row left in it by a
         # crash is reclaimed after `claimed_at` goes stale, which is what
         # makes the job safe to run twice and safe to restart.
-        sa.Column("status", sa.String(), nullable=False,
+        # index=True rather than a separate op.create_index, so the index
+        # takes Alembic's generated name and matches what the ORM's own
+        # index=True produces. Naming it by hand produced `ix_outbox_status`
+        # against the model's `ix_notification_outbox_status`, and the CI
+        # drift gate caught it -- which is the same class of mismatch between
+        # models and migrations that took production down on 2 November.
+        sa.Column("status", sa.String(), nullable=False, index=True,
                   server_default=sa.text("'queued'")),
         sa.Column("attempts", sa.Integer(), nullable=False,
                   server_default=sa.text("0")),
@@ -81,8 +87,6 @@ def upgrade() -> None:
             name="ck_outbox_status",
         ),
     )
-    op.create_index("ix_outbox_status", "notification_outbox", ["status"])
-
     op.create_table(
         "notification_attempts",
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
@@ -100,6 +104,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Indexes created by `index=True` inside create_table are dropped with
+    # the table, so there is nothing to drop by name here.
     op.drop_table("notification_attempts")
-    op.drop_index("ix_outbox_status", table_name="notification_outbox")
     op.drop_table("notification_outbox")
