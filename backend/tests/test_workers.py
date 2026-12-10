@@ -65,7 +65,7 @@ def test_lookup_worker_returns_screenings_most_recent_first(client):
     )
     worker_id = reg.json()["id"]
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         first = client.post(
             "/api/screen", json={"miner_id": worker_id, "answers": _ten_answers()}
         ).json()

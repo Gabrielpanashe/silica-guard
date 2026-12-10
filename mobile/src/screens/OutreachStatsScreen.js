@@ -6,10 +6,55 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
-import { colours, light, typography, spacing, radius, riskConfig } from '../theme';
+import { colours, light, ui, shadows, typography, spacing, radius, riskConfig } from '../theme';
 import { getDashboardToday } from '../services/api';
 
 const TIER_ORDER = ['GREEN', 'YELLOW', 'ORANGE', 'RED'];
+
+// ── Charts built from plain Views (no chart library in the app) ──
+const TIER_COLOUR = { GREEN: ui.successDot, YELLOW: '#F59E0B', ORANGE: '#EA580C', RED: ui.refer };
+
+/** One horizontal bar split by tier, with a legend underneath. */
+function TierBar({ dist }) {
+  const total = TIER_ORDER.reduce((n, t) => n + (dist?.[t] ?? 0), 0);
+  if (!total) return null;
+  return (
+    <View style={{ marginBottom: spacing.sm }}>
+      <View style={s.stackBar}>
+        {TIER_ORDER.map((t) => {
+          const n = dist[t] ?? 0;
+          return n > 0 ? <View key={t} style={{ flex: n, backgroundColor: TIER_COLOUR[t] }} /> : null;
+        })}
+      </View>
+      <View style={s.legendRow}>
+        {TIER_ORDER.map((t) => (
+          <View key={t} style={s.legendItem}>
+            <View style={[s.legendDot, { backgroundColor: TIER_COLOUR[t] }]} />
+            <Text style={s.legendText}>{t.charAt(0) + t.slice(1).toLowerCase()} {dist[t] ?? 0}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** Horizontal bar chart: [label, value] rows scaled to the largest value. */
+function BarChart({ rows, colour = ui.primary }) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return (
+    <View>
+      {rows.map(([label, value]) => (
+        <View key={label} style={s.barRow}>
+          <Text style={s.barLabel} numberOfLines={1}>{label}</Text>
+          <View style={s.barTrack}>
+            <View style={[s.barFill, { width: `${(value / max) * 100}%`, backgroundColor: colour }]} />
+          </View>
+          <Text style={s.barValue}>{value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 /**
  * OutreachStatsScreen — real outreach visit data (10 August), previously
@@ -64,6 +109,18 @@ export default function OutreachStatsScreen({ navigation, route }) {
     },
     { screened: 0, attended: 0, pending: 0, highRisk: 0 }
   );
+
+  // Chart data: tier mix across every reported visit, and screened per site.
+  const mixAll = TIER_ORDER.reduce((acc, t) => {
+    acc[t] = visits.reduce((n, v) => n + (v.tier_distribution?.[t] ?? 0), 0);
+    return acc;
+  }, {});
+  const siteRows = visits
+    .map((v) => [v.site, v.screened_count || 0])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const referralsAll = visits.reduce((n, v) => n + (v.referral_list || []).length, 0);
+  const attendedPct = referralsAll > 0 ? Math.round((totals.attended / referralsAll) * 100) : null;
 
   return (
     <SafeAreaView style={s.root}>
@@ -121,6 +178,32 @@ export default function OutreachStatsScreen({ navigation, route }) {
           </View>
         )}
 
+
+        {!loading && !error && visits.length > 0 && (
+          <>
+            <View style={s.chartCard}>
+              <Text style={s.chartTitle}>Risk mix, all reported visits</Text>
+              {Object.values(mixAll).some((n) => n > 0)
+                ? <TierBar dist={mixAll} />
+                : <Text style={s.noReferrals}>No visit reports yet.</Text>}
+            </View>
+            <View style={s.chartCard}>
+              <Text style={s.chartTitle}>Screened by site</Text>
+              <BarChart rows={siteRows} />
+            </View>
+            <View style={s.chartCard}>
+              <Text style={s.chartTitle}>Referrals confirmed at a clinic</Text>
+              <View style={s.stackBar}>
+                <View style={{ flex: attendedPct || 0, backgroundColor: ui.successDot }} />
+                <View style={{ flex: 100 - (attendedPct || 0), backgroundColor: ui.track }} />
+              </View>
+              <Text style={s.progressText}>
+                {attendedPct == null ? 'No referrals from these visits yet.' : `${totals.attended} of ${referralsAll} referrals (${attendedPct}%)`}
+              </Text>
+            </View>
+          </>
+        )}
+
         {!loading && !error && visits.map((visit) => {
           const pct = visit.expected_headcount > 0
             ? Math.min((visit.screened_count / visit.expected_headcount) * 100, 100)
@@ -161,6 +244,7 @@ export default function OutreachStatsScreen({ navigation, route }) {
                       </View>
                     ))}
                   </View>
+                  <TierBar dist={visit.tier_distribution} />
                   <View style={s.tierRow}>
                     {TIER_ORDER.map((tier) => (
                       <View key={tier} style={s.tierChip}>
@@ -231,6 +315,23 @@ const s = StyleSheet.create({
   totalsStat: { alignItems: 'center', flex: 1 },
   totalsValue: { fontSize: typography.title, fontWeight: typography.black, color: light.textDark },
   totalsLabel: { fontSize: typography.micro, color: light.textMuted, fontWeight: typography.semibold, marginTop: 2, textTransform: 'uppercase', letterSpacing: 0.3 },
+
+
+  chartCard: {
+    backgroundColor: ui.surface, borderRadius: 16, borderWidth: 1, borderColor: ui.border,
+    padding: spacing.lg, marginBottom: spacing.md, ...shadows.card,
+  },
+  chartTitle: { fontSize: typography.body, fontWeight: typography.bold, color: ui.ink, marginBottom: spacing.md },
+  stackBar: { flexDirection: 'row', height: 14, borderRadius: 999, overflow: 'hidden', backgroundColor: ui.track, marginBottom: spacing.sm },
+  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontSize: typography.micro, color: ui.muted, fontWeight: typography.semibold },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  barLabel: { width: 92, fontSize: typography.caption, color: ui.muted },
+  barTrack: { flex: 1, height: 12, backgroundColor: ui.track, borderRadius: 999, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 999 },
+  barValue: { width: 30, textAlign: 'right', fontSize: typography.caption, fontWeight: typography.bold, color: ui.ink },
 
   pendingNote: { fontSize: typography.caption, color: light.textMuted, fontStyle: 'italic', marginTop: spacing.md },
 
