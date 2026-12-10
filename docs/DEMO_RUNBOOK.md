@@ -65,7 +65,23 @@ Then **run the preflight before anyone arrives**:
 python scripts\demo_preflight.py
 ```
 
-**It must print `ready.`** If any check fails, go to §6.
+**It must print `27/27 checks passed` and `ready.`** If any check fails, go to §6.
+
+It is safe to run repeatedly: it confirms attendance on a *spare* seeded
+referral and then checks that **Miner 2's code is still unattended**, so it
+never consumes the confirmation you perform in the room.
+
+**If Docker will not start** — it stopped once on this machine on 10 December
+— there is a fallback that needs nothing installed:
+
+```
+python scriptsun_demo_local.py --sqlite
+```
+
+It builds the schema the way the test suite does rather than by running the
+migrations, so it proves nothing about the migration chain. Everything the
+demonstration shows works on it. Then re-run the seed and the preflight with
+the `DATABASE_URL` it prints.
 
 ---
 
