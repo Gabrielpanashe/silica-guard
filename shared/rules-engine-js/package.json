@@ -1,0 +1,9 @@
+{
+  "name": "@silicaguard/rules-engine",
+  "version": "0.1.0",
+  "description": "The SilicaGuard clinical rules engine. A port of backend/services/rules_engine.py, kept behaviourally identical by an equivalence test in the backend suite.",
+  "main": "engine.js",
+  "files": ["engine.js", "predicates.js", "README.md"],
+  "license": "UNLICENSED",
+  "private": true
+}
