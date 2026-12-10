@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SilicaGuard — screening simulator (local demonstration)</title>
+<style>
+  :root{
+    --ink:#10201c; --muted:#5b6b66; --line:#d8e2de; --bg:#f6f8f7; --card:#fff;
+    --l1:#1a7f4b; --l2:#b8860b; --l3:#c2561a; --l4:#a51d1d; --accent:#0f5e4e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:var(--accent);color:#fff;padding:14px 20px}
+  header h1{margin:0;font-size:17px;letter-spacing:.2px}
+  header p{margin:3px 0 0;font-size:12.5px;opacity:.85}
+  .wrap{max-width:1080px;margin:0 auto;padding:18px 20px 60px}
+  .banner{background:#fff8e1;border:1px solid #e8d9a0;border-left:4px solid #b8860b;
+    padding:10px 14px;border-radius:6px;font-size:13px;margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+  .card h2{margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+  .q{padding:10px 0;border-bottom:1px solid #eef3f1}
+  .q:last-child{border-bottom:0}
+  .q .label{font-weight:600;margin-bottom:2px}
+  .q .code{font:11.5px ui-monospace,Menlo,monospace;color:var(--muted)}
+  .q select{width:100%;margin-top:6px;padding:7px 8px;border:1px solid var(--line);border-radius:5px;font-size:14px;background:#fff}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  label.inline{font-size:13px;color:var(--muted)}
+  select.person{padding:6px 8px;border:1px solid var(--line);border-radius:5px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:10px 16px;font-size:14px;cursor:pointer}
+  button.ghost{background:#fff;color:var(--accent);border:1px solid var(--accent)}
+  button:disabled{opacity:.5;cursor:default}
+  .level{display:flex;align-items:center;gap:12px;padding:14px;border-radius:8px;color:#fff;margin-bottom:12px}
+  .level .n{font-size:34px;font-weight:700;line-height:1}
+  .level .t{font-size:13px;opacity:.9}
+  .L1{background:var(--l1)} .L2{background:var(--l2)} .L3{background:var(--l3)} .L4{background:var(--l4)}
+  .esc{background:#fdf3f3;border:1px solid #e9c4c4;border-left:4px solid var(--l4);
+    padding:10px 12px;border-radius:6px;font-size:13px;margin-bottom:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:5px 6px;border-bottom:1px solid #eef3f1;vertical-align:top}
+  th{color:var(--muted);font-weight:600;width:42%}
+  code{font:12px ui-monospace,Menlo,monospace;background:#f1f5f3;padding:1px 4px;border-radius:3px}
+  .muted{color:var(--muted);font-size:12.5px}
+  .preset{font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>SilicaGuard — screening simulator</h1>
+  <p>Local demonstration. The clinical rules come from the approved instrument; the scoring is the production rules engine.</p>
+</header>
+
+<div class="wrap">
+  <div class="banner">
+    <strong>Patient wording pending approval in English, Shona and Ndebele.</strong>
+    The questions below are shown with the Clinical Lead's <em>clinical labels</em>.
+    The words a worker will actually read are authored and approved separately, in all
+    three languages, and none are approved yet — so the system has none to show, and
+    will not invent any.
+  </div>
+
+  <div class="row">
+    <label class="inline" for="person">Returning miner (for trajectory):</label>
+    <select class="person" id="person"><option value="">— new / anonymous —</option></select>
+    <span class="preset muted">Presets:</span>
+    <button class="ghost preset" data-preset="1">Miner 1</button>
+    <button class="ghost preset" data-preset="2">Miner 2</button>
+    <button class="ghost preset" data-preset="3">Miner 3</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2 id="instrument-title">Instrument</h2>
+      <div id="questions"></div>
+      <div style="margin-top:14px">
+        <button id="score">Score this screening</button>
+        <button class="ghost" id="reset">Reset</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Result</h2>
+      <div id="result"><p class="muted">Answer the questions and score.</p></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "";
+let INSTRUMENT = null;
+
+const PRESETS = {
+  1: {person:"DEMOM001", answers:{EXPOSURE_DURATION:"under_1y",COUGH:"none",SPUTUM:"none",
+      BREATHLESSNESS:"none",CHEST_PAIN:"none",CONSTITUTIONAL:"no",HAEMOPTYSIS:"never",
+      PPE_USE:"always",PAST_LUNG_HISTORY:"none",FATIGUE:"none"}},
+  2: {person:"", answers:{EXPOSURE_DURATION:"1_to_5y",COUGH:"3w_or_more",SPUTUM:"none",
+      BREATHLESSNESS:"none",CHEST_PAIN:"none",CONSTITUTIONAL:"no",HAEMOPTYSIS:"never",
+      PPE_USE:"sometimes",PAST_LUNG_HISTORY:"none",FATIGUE:"none"}},
+  3: {person:"DEMOM003", answers:{EXPOSURE_DURATION:"6_to_10y",COUGH:"none",SPUTUM:"none",
+      BREATHLESSNESS:"flat_own_pace",CHEST_PAIN:"none",CONSTITUTIONAL:"no",HAEMOPTYSIS:"never",
+      PPE_USE:"sometimes",PAST_LUNG_HISTORY:"none",FATIGUE:"none"}},
+};
+
+function prettyValue(v){
+  return String(v).replace(/_/g," ").replace(/\b(\d)\s?to\s?(\d+)y\b/,"$1–$2 years")
+    .replace(/under 1y/,"under 1 year").replace(/over 10y/,"over 10 years")
+    .replace(/3w or more/,"3 weeks or more").replace(/under 3w/,"under 3 weeks")
+    .replace(/rest or dressing/,"at rest or getting dressed")
+    .replace(/hurrying or uphill/,"when hurrying or walking uphill")
+    .replace(/flat own pace/,"walking on the flat at own pace")
+    .replace(/tb treated/,"TB treated and completed").replace(/tb current/,"on TB treatment now")
+    .replace(/other chronic/,"other chronic lung condition");
+}
+
+async function load(){
+  INSTRUMENT = await (await fetch(API + "/api/instrument")).json();
+  document.getElementById("instrument-title").textContent =
+    `${INSTRUMENT.code} v${INSTRUMENT.version} — ${INSTRUMENT.questions.length} questions (${INSTRUMENT.status})`;
+
+  const host = document.getElementById("questions");
+  host.innerHTML = "";
+  for (const q of INSTRUMENT.questions){
+    const div = document.createElement("div");
+    div.className = "q";
+    const opts = (q.options || []).map(o =>
+      `<option value="${o.value}">${prettyValue(o.value)}</option>`).join("");
+    div.innerHTML = `<div class="label">${q.clinical_label}</div>
+      <div class="code">${q.code}${q.tracked_for_trajectory ? " · tracked for trajectory" : ""}</div>
+      <select data-code="${q.code}">${opts}</select>`;
+    host.appendChild(div);
+  }
+
+  const people = await (await fetch(API + "/api/people")).json();
+  const sel = document.getElementById("person");
+  for (const p of people){
+    const o = document.createElement("option");
+    o.value = p.participant_code;
+    o.textContent = `${p.participant_code} (${p.sessions} previous)`;
+    sel.appendChild(o);
+  }
+}
+
+function collect(){
+  const answers = {};
+  for (const s of document.querySelectorAll("select[data-code]")) answers[s.dataset.code] = s.value;
+  return answers;
+}
+
+function applyPreset(n){
+  const p = PRESETS[n];
+  document.getElementById("person").value = p.person;
+  for (const s of document.querySelectorAll("select[data-code]")){
+    if (p.answers[s.dataset.code] !== undefined) s.value = p.answers[s.dataset.code];
+  }
+  document.getElementById("result").innerHTML = `<p class="muted">Preset loaded. Score it.</p>`;
+}
+
+async function score(){
+  const body = {answers: collect(), participant_code: document.getElementById("person").value, channel:"app"};
+  const res = await (await fetch(API + "/api/score", {
+    method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)
+  })).json();
+  const host = document.getElementById("result");
+  if (res.error){ host.innerHTML = `<p style="color:#a51d1d">${res.error}</p>`; return; }
+
+  host.innerHTML = res.results.map(r => {
+    const esc = r.deterioration.changed
+      ? `<div class="esc"><strong>Raised by deterioration.</strong>
+           Rule gave Level ${r.scored_level} (${r.scored_tier}); worse than last time on
+           <code>${r.deterioration.worsened_codes.join(", ")}</code>, so the level is raised one
+           step, capped at Level 4.</div>` : "";
+    const ov = r.override_fired
+      ? `<div class="esc"><strong>Safety override fired.</strong>
+           <code>${r.override_rule_codes.join(", ")}</code> forces Level 4 regardless of score.
+           Overrides run last and can only raise.</div>` : "";
+    return `
+      <div class="level L${r.level}">
+        <div class="n">${r.level}</div>
+        <div><div><strong>Level ${r.level}</strong> — ${r.tier}</div>
+             <div class="t">${r.action}</div></div>
+      </div>
+      ${ov}${esc}
+      <table>
+        <tr><th>Condition</th><td>${r.condition}</td></tr>
+        <tr><th>Level from the rule, before trajectory and overrides</th><td>Level ${r.scored_level} (${r.scored_tier})</td></tr>
+        <tr><th>Rule that matched</th><td>${r.tier_rule || "—"}</td></tr>
+        <tr><th>Instrument</th><td><code>${r.provenance.instrument_code}</code> v${r.provenance.instrument_version}</td></tr>
+        <tr><th>Ruleset version</th><td><code>${r.provenance.ruleset_version}</code></td></tr>
+        <tr><th>Method</th><td><code>${r.provenance.method}</code></td></tr>
+        <tr><th>Override fired</th><td>${r.override_fired ? "yes" : "no"}</td></tr>
+        <tr><th>Compared to a previous screening</th><td>${r.deterioration.compared ? "yes" : "no previous screening"}</td></tr>
+        <tr><th>Trajectory</th><td>${r.deterioration.summary || "—"}</td></tr>
+      </table>
+      <p class="muted" style="margin-top:10px">
+        This screening does not diagnose. It decides who reaches imaging first, and how quickly.
+      </p>`;
+  }).join("");
+}
+
+document.getElementById("score").addEventListener("click", score);
+document.getElementById("reset").addEventListener("click", () => load().then(() =>
+  document.getElementById("result").innerHTML = `<p class="muted">Answer the questions and score.</p>`));
+for (const b of document.querySelectorAll("button.preset"))
+  b.addEventListener("click", () => applyPreset(b.dataset.preset));
+
+load();
+</script>
+</body>
+</html>

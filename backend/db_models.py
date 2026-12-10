@@ -1289,3 +1289,67 @@ class AuditLog(Base):
     #: JSON text, never a native JSON column — §16.2, the same portability
     #: rule as the instrument predicates.
     details = Column(Text)
+
+
+class NotificationOutbox(Base):
+    """One notification, written before any send is attempted.
+
+    §10.3: **a messaging failure is recorded and retried, never a lost
+    screening.** Before this, a referral notification was a fire-and-forget
+    call in a background task — if the gateway was unreachable the failure
+    reached a log line and nothing else, and the referral looked notified. On
+    a mine site with no signal that is the normal case, not an edge case.
+
+    `idempotency_key` is what makes a retry safe, and it is derived from what
+    the notification *is* rather than from when it was created, so the same
+    event enqueued twice is one row. `status` carries `sending` as a **lease**
+    rather than a destination: a row left there by a crash is reclaimed once
+    `claimed_at` goes stale, which is what makes the scheduler job safe to run
+    twice and safe to resume after a restart.
+    """
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        # The same closed-set CHECK the migration creates. Declared here too,
+        # because the CI drift gate compares the models against the migrations
+        # and a constraint on one side only is exactly the divergence it
+        # exists to catch -- the same class of mismatch that took production
+        # down on 2 November.
+        CheckConstraint(
+            "status IN ('queued','sending','sent','failed_permanent')",
+            name="ck_outbox_status",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String, nullable=False)
+    referral_id = Column(Integer, index=True)
+    idempotency_key = Column(String, nullable=False, unique=True)
+    recipient = Column(String, nullable=False)
+    subject = Column(String)
+    body = Column(Text, nullable=False)
+    status = Column(String, nullable=False, default="queued", server_default=text("'queued'"), index=True)
+    attempts = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_attempt_at = Column(DateTime, index=True)
+    claimed_at = Column(DateTime)
+    last_error = Column(Text)
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=_NOW)
+    sent_at = Column(DateTime)
+
+
+class NotificationAttempt(Base):
+    """One attempt at one notification, with its time and its error.
+
+    "It failed" without "when, and saying what" is not something anybody can
+    act on, and a referral that never arrived is the failure this whole
+    system is judged on.
+    """
+
+    __tablename__ = "notification_attempts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    outbox_id = Column(Integer, nullable=False, index=True)
+    attempted_at = Column(DateTime, nullable=False, default=_utcnow, server_default=_NOW)
+    succeeded = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    error = Column(Text)
+    duration_ms = Column(Integer)

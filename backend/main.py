@@ -135,6 +135,19 @@ async def lifespan(app: FastAPI):
         # matters in production (a free Supabase project pauses after 7 days
         # idle) but harmless to also run locally against SQLite.
         scheduler.add_job(run_scheduled_keepalive, "interval", minutes=interval, id="db_keepalive")
+        # The notification outbox. A separate job on the same scheduler, at a
+        # tighter interval than the cascade: a referral alert that failed
+        # because a mine site had no signal should be retried in minutes, not
+        # at the next cascade tick. Safe to run twice and safe to restart --
+        # the lease in services/notification_outbox.py is what makes that
+        # true, not the scheduler being single-threaded.
+        from services.notification_outbox import run_scheduled as run_outbox
+
+        scheduler.add_job(
+            run_outbox, "interval",
+            seconds=int(os.getenv("OUTBOX_INTERVAL_SECONDS", "60")),
+            id="notification_outbox",
+        )
         scheduler.start()
         logger.info("Referral cascade + outreach + keep-alive schedulers started (every %s min)", interval)
 
@@ -244,6 +257,37 @@ def health(recheck: bool = False):
                 session.close()
         except Exception:  # noqa: BLE001 - never fail the health check
             logger.exception("Could not compute the v1 adapter's readiness")
+
+        # Which instrument a screening would actually be scored against, and
+        # who approved it. Reported because "the service is up" and "the
+        # service is screening against the version you think it is" were
+        # indistinguishable from outside — the same gap the `schema` field was
+        # added to close. Before a demonstration it is the one line worth
+        # checking, and `approved_by` travels with it so the route an approval
+        # arrived by is visible rather than implied.
+        try:
+            from database import get_fresh_session
+            from services import instrument_store
+
+            session = get_fresh_session()
+            try:
+                active = instrument_store.read_active(session, "SILICA-ASM")
+                body["active_instrument"] = {
+                    "code": active["code"],
+                    "version": active["version"],
+                    "questions": len(active.get("questions") or []),
+                    "approved_by": active.get("approved_by"),
+                    "approved_at": (
+                        str(active["approved_at"]) if active.get("approved_at") else None
+                    ),
+                }
+            finally:
+                session.close()
+        except Exception as exc:  # noqa: BLE001 - never fail the health check
+            # An absent instrument is a real state, not an error: production
+            # ran for months with none, and `GET /api/v2/instrument/active`
+            # answered 404 by design.
+            body["active_instrument"] = {"error": f"{type(exc).__name__}: {exc}"}
     return body
 
 

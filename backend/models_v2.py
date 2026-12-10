@@ -395,6 +395,11 @@ class ReferralOut2(BaseModel):
     outcome_recorded_at: Optional[str] = None
     outcome_recorded_by: Optional[str] = None
     contributing_reasons: Optional[Dict[str, object]] = None
+    #: What happened to the facility alert: queued, retrying, sent or failed,
+    #: with the attempt count and the last error. **None means nothing was
+    #: ever queued**, which is a different and visible state from queued and
+    #: failing -- a referral nobody tried to notify should not read as sent.
+    notification: Optional[Dict[str, object]] = None
 
 
 # ──────────────────────────────────────────── users, roles, audit (§16.3)
@@ -482,6 +487,15 @@ class InstrumentOut(BaseModel):
     would silently disarm any safety rule of the form `{"unknown": "Q"}`,
     because a question absent from the document can never be unknown.
 
+    `wording` is present only when `language` is asked for. It is a flat map
+    of message code to approved text, so a client can render a question and
+    its options from one response instead of joining to
+    `GET /api/v2/content`. **A code with no approved text is absent from the
+    map rather than falling back to the code**: a client that renders
+    `PERSISTENT_COUGH` to a worker is worse than one that renders an empty
+    state, and the gap is the Clinical Lead's outstanding work (item 1.6b),
+    not something a transport should paper over.
+
     Branching is not resolved here — a question whose branching depends on an
     answer cannot be known before the answers exist.
     """
@@ -499,6 +513,10 @@ class InstrumentOut(BaseModel):
 
 
 # ─────────────────────────────────────── a person's history, and the day
+    wording: Optional[Dict[str, str]] = None
+    wording_language: Optional[str] = None
+    wording_missing: Optional[List[str]] = None
+
 
 
 class SessionSummaryOut(BaseModel):

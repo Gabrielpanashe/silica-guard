@@ -236,7 +236,7 @@ def submit_screening(
     return _outcome_out(outcome)
 
 
-def _referral_out(referral: Referral) -> ReferralOut2:
+def _referral_out(referral: Referral, db: Session | None = None) -> ReferralOut2:
     reasons = None
     if referral.contributing_reasons:
         try:
@@ -257,7 +257,27 @@ def _referral_out(referral: Referral) -> ReferralOut2:
         outcome_recorded_at=format_datetime(referral.outcome_recorded_at),
         outcome_recorded_by=referral.outcome_recorded_by,
         contributing_reasons=reasons,
+        notification=_notification_status(db, referral),
     )
+
+
+def _notification_status(db: Session | None, referral: Referral) -> dict | None:
+    """The facility alert's progress, for the dashboard's referral row.
+
+    Wrapped: a notification is context on this page, not the point of it. A
+    facility clerk needs the code, the deadline and the reasons even if the
+    outbox table is unreadable, so a failure here degrades to None rather
+    than to a 500 — which is the lesson from this same route returning 500
+    for every v2 referral until 10 December.
+    """
+    if db is None or referral.id is None:
+        return None
+    try:
+        from services import notification_outbox
+
+        return notification_outbox.status_for_referral(db, referral.id)
+    except Exception:                                         # noqa: BLE001
+        return None
 
 
 @router.get("/referrals/{referral_code}", response_model=ReferralOut2)
@@ -280,7 +300,7 @@ def get_referral(referral_code: str, db: Session = Depends(get_db)):
             object_id=code, details={"reason": "unknown referral code"},
         )
         raise HTTPException(status_code=404, detail="No referral with that code")
-    out = _referral_out(referral)
+    out = _referral_out(referral, db)
     audit.record(
         db, audit.FACILITY_LOOKUP, "referral.read",
         object_type="referral", object_id=referral.referral_code,
@@ -334,7 +354,7 @@ def close_referral(
     )
     db.commit()
     db.refresh(referral)
-    return _referral_out(referral)
+    return _referral_out(referral, db)
 
 
 @router.get("/referrals/outcomes/vocabulary", response_model=list[str])

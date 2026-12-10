@@ -53,6 +53,8 @@ What is NOT here, and why:
 
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -69,6 +71,8 @@ from db_models import (
     ScreeningSession,
 )
 from services import consent, content_store, identity, instrument_store, referrals_v2
+
+logger = logging.getLogger("silicaguard.screening_v2")
 from services.rules_engine import (
     CHANNELS,
     ConditionResult,
@@ -320,6 +324,85 @@ def _plan_messages(db: Session, tier: str, language: str) -> tuple[list[MessageP
 
 # -------------------------------------------------------------- the pipeline
 
+def _session_site_name(db: Session, session) -> str:
+    """The working this screening happened at, for the facility's alert.
+
+    `site_text` is the free-text field a channel may send; `site_id` is the
+    reference the app and the seeder use. Reading only the first produced
+    "an unnamed working" in every seeded alert, which is the kind of detail
+    that reads as a bug to a facility and tells them nothing about where the
+    worker is.
+    """
+    if session.site_text:
+        return session.site_text
+    if session.site_id is not None:
+        from db_models import Site
+
+        site = db.get(Site, session.site_id)
+        if site is not None and site.name:
+            return site.name
+    return "an unnamed working"
+
+
+def _queue_facility_alert(db: Session, referral, result, session) -> None:
+    """Write the facility's referral alert to the outbox.
+
+    The wording comes from the content store like every other patient- or
+    clinician-facing string, so on a database with no approved text this
+    raises and the caller records that nothing was queued. That is §8.4: no
+    sentence is invented to fill the gap.
+
+    The recipient is the demonstration address while there is one set of
+    gateway credentials for every environment (`docs/STACK.md`). The outbox's
+    own sender refuses anything else unless `OUTBOX_ALLOW_ANY_RECIPIENT` is
+    set, so this is a default rather than the control.
+    """
+    import json
+
+    from services import content_store, notification_outbox
+
+    level = {"GREEN": 1, "YELLOW": 2, "ORANGE": 3, "RED": 4}[result.tier]
+    reasons = "none recorded"
+    if referral.contributing_reasons:
+        try:
+            parsed = json.loads(referral.contributing_reasons)
+            if isinstance(parsed, dict):
+                flags = parsed.get("override_rule_codes") or []
+                bits = []
+                if flags:
+                    bits.append("red flag: " + ", ".join(str(f) for f in flags))
+                if parsed.get("deterioration_changed"):
+                    bits.append("worse than previous screening")
+                reasons = "; ".join(bits) or f"level {level} on the instrument rules"
+            elif isinstance(parsed, list) and parsed:
+                reasons = "; ".join(str(x) for x in parsed)
+        except (TypeError, ValueError):
+            pass
+
+    rendered = content_store.render(
+        db, notification_outbox.CONTENT_FACILITY_EMAIL, "en",
+        {
+            "code": referral.referral_code,
+            "site": _session_site_name(db, session),
+            "level": str(level),
+            "deadline": referral.deadline.strftime("%d %B %Y") if referral.deadline else "as soon as possible",
+            "reasons": reasons,
+        },
+    )
+
+    notification_outbox.enqueue(
+        db,
+        kind=notification_outbox.KIND_FACILITY_EMAIL,
+        recipient=notification_outbox.DEMO_RECIPIENT,
+        subject=f"SilicaGuard referral {referral.referral_code} (Level {level})",
+        body=rendered["text"],
+        idempotency_key=notification_outbox.idempotency_key(
+            notification_outbox.KIND_FACILITY_EMAIL, referral.referral_code
+        ),
+        referral_id=referral.id,
+    )
+
+
 def screen(db: Session, request: ScreeningRequest) -> Outcome:
     """Run one screening. See this module's docstring for the order and why.
 
@@ -507,6 +590,26 @@ def screen(db: Session, request: ScreeningRequest) -> Outcome:
                     deadline=_iso(referral.deadline),
                 )
             )
+            # Queue the facility alert. **Queued, not sent**: the row is
+            # written before any send is attempted, so the notification
+            # survives this process dying, and the retry schedule lives in
+            # the outbox rather than in a background task that vanishes with
+            # the request (§10.3 -- a messaging failure is recorded and
+            # retried, never a lost screening).
+            #
+            # Wrapped, and deliberately: a notification must never be able to
+            # fail a screening. If there is no approved text for the alert the
+            # render raises, and the correct outcome is a screening with a
+            # referral and nothing queued -- which `status_for_referral()`
+            # reports as "nothing was ever queued", a visible state rather
+            # than a silent one.
+            try:
+                _queue_facility_alert(db, referral, result, session)
+            except Exception:                                 # noqa: BLE001
+                logger.exception(
+                    "could not queue the facility alert for referral %s; the "
+                    "referral stands", referral.referral_code,
+                )
 
     db.commit()
 
