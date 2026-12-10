@@ -33,7 +33,7 @@ def _register(client, phone, site="Test Site"):
 
 
 def _screen(client, miner_id, result):
-    with patch("routers.screening.assess_risk", return_value=result):
+    with patch("routers.screening.classify", return_value=result):
         return client.post(
             "/api/screen",
             json={
@@ -241,7 +241,7 @@ def test_dashboard_today_outreach_visit_report_matches_get_outreach(client):
     miner_id = _register(client, "+263791000006", site="Sherwood Mine")
     visit_id = _seed_outreach_visit("Sherwood Mine", "2026-07-01", report_generated=1)
 
-    with patch("routers.screening.assess_risk", return_value={
+    with patch("routers.screening.classify", return_value={
         "tier": "RED", "confidence": 0.9, "contributing_factors": ["x"], "explanation_english": "x",
     }):
         client.post(
@@ -344,7 +344,7 @@ def test_dashboard_avg_rescreen_interval_days(client):
 
 def test_dashboard_tier_distribution_reflects_real_screenings(client):
     with patch(
-        "routers.screening.assess_risk",
+        "routers.screening.classify",
         return_value={
             "tier": "RED",
             "confidence": 0.9,

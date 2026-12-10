@@ -98,18 +98,21 @@ Every clinical constant is a deployment away from silently changing and none is 
 
 An approved version is immutable. Every result stores both versions, without exception. A consequence: once thresholds are data, both channels read the same rows and cannot drift.
 
-**Current code** — three copies of the instrument, three sets of thresholds:
+**Current code, as of 9 December 2026** — one classifier, one set of thresholds, one red-flag set. This table recorded three copies and three sets of thresholds until item 1.9's first half landed; what it recorded is kept in the right-hand column, because the divergence is the reason the decision exists.
 
-| Rule | Backend | USSD | Mobile |
-|---|---|---|---|
-| Questions and scores | `backend/questions.py` | same file | `mobile/src/screens/QuestionScreen.js:18-113` (duplicate) |
-| Tier thresholds | Gemini prompt text | `≥12` ORANGE, `≥6` YELLOW (`ussd_handler.py:47-75`) | `≤8 / ≤16 / ≤24` (`QuestionScreen.js:139-142`) |
-| Safety overrides | 4 rules → RED (`safety_overrides.py:25`) | 4 rules → RED | **2 rules → ORANGE minimum only** (`QuestionScreen.js:146-148`); severe breathlessness and chest pain trigger nothing |
-| Deterioration set | `deterioration.py:24` | not run | not run |
-| Urgency windows | `referrals.py:17` | — | — |
-| Cascade timings | `referral_cascade.py:36-37` | — | — |
+| Rule | All three prototype channels | Until 9 December 2026 |
+|---|---|---|
+| Questions and scores | `backend/questions.py`; the handset still holds a hand-synced duplicate | same, and the duplicate was last synced 5 August |
+| Tier thresholds | `prototype_classifier.py` — `≥25` RED, `≥12` ORANGE, `≥6` YELLOW | Gemini prompt text / `≥12`, `≥6` on USSD / `≤8`, `≤16`, `≤24` on the handset |
+| Safety overrides | 4 rules → RED, from `safety_overrides.RED_FLAG_VALUES`, on every channel | 4 → RED on the backend and USSD; **2 → ORANGE minimum only** on the handset, so severe breathlessness and severe chest pain triggered nothing offline |
+| Who assigns the base tier | fixed rules, every channel | **a language model** on the online app |
+| Deterioration set | `deterioration.py:24` | unchanged — still not run on USSD or the handset |
+| Urgency windows | `referrals.py:17` (v1), `instrument_intervals` (v2) | unchanged |
+| Cascade timings | `referral_cascade.py` (v1), `referral_cascade_v2.py` (v2) | unchanged |
 
-No `instrument_version` or `ruleset_version` column exists anywhere.
+**What this does and does not settle.** It makes "fixed rules decide every result" true of the prototype, which it was not before: the three deterministic channels now agree for every possible answer set, and a test asserts it over every combination of the four red-flag questions. It does **not** make the rules clinically approved — `docs/CLINICAL.md` still records the deployed ten questions as "Draft, never signed off", and the three questions the merge raises are listed in `prototype_classifier.py`'s docstring for the Clinical Lead. The thresholds are the **safe envelope** of the two deterministic rules that already shipped, chosen so that no answer set receives a lower tier than it did before; that is an engineering constraint, not a clinical judgement, and it is what made the unification possible without a sign-off.
+
+The v1 path still writes one tier as columns and has no `instrument_version` or `ruleset_version`; the v2 path records both. This change moves the v1 path off the model, not onto the versioned instrument — that is item 1.11's adapter, which needs instrument version one.
 
 ### 4. Language — no runtime machine translation
 
