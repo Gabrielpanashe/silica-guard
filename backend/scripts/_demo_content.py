@@ -150,6 +150,16 @@ QUESTIONS: dict[str, tuple[str, str, str]] = {
 
 CONSENT_CODE = "demo.consent.core"
 
+#: The first USSD screen: the card code, or 0 for a worker without one.
+#: §8.2 -- the telephone number is never the identity key, so the code is
+#: asked for rather than inferred.
+USSD: dict[str, tuple[str, str, str]] = {
+    "demo.ussd.code_prompt": ("ussd", "First USSD screen, participant code",
+        "SilicaGuard chest check. Enter the code on your card, or press 0 if "
+        "you do not have one."),
+}
+
+
 CONSENT: dict[str, tuple[str, str, str]] = {
     CONSENT_CODE: ("ussd", "Core consent statement, read before the keypress",
         "This check asks about your work and your chest. It does not give a "
@@ -198,7 +208,7 @@ MESSAGES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
 def all_records() -> dict[str, tuple]:
     """Everything this fixture writes, keyed by message code."""
     out: dict[str, tuple] = {}
-    for code, (channel, purpose, english) in {**QUESTIONS, **CONSENT}.items():
+    for code, (channel, purpose, english) in {**QUESTIONS, **USSD, **CONSENT}.items():
         out[code] = (channel, purpose, english, ())
     out.update(MESSAGES)
     return out

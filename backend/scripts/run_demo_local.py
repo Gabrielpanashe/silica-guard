@@ -55,6 +55,51 @@ DATABASE_URL = (
 API_PORT = 8000
 DASHBOARD_PORT = 8080
 
+#: Identity keys for the demonstration database, and ONLY for it.
+#:
+#: `services/crypto.py` refuses to work without these and has deliberately no
+#: default, because "hashing a national identity number under a guessable key
+#: produces a column that looks protected, is not, and cannot be fixed
+#: afterwards". The local `.env` sets neither, so the v2 pipeline's identity
+#: resolution could not run at all on this laptop.
+#:
+#: Derived from a fixed string rather than randomly generated, for one
+#: practical reason: a fresh random key on every start would make every row
+#: encrypted by the previous run unreadable, and the demonstration data is
+#: seeded once and used across several runs.
+#:
+#: These are not secrets and must never reach any other environment. They are
+#: here, in a script that refuses every host but localhost, rather than in
+#: `.env` -- which points at Supabase and is the file a real key belongs in.
+_DEMO_KEY_SEED = b"silicaguard-local-demonstration-only-not-a-secret"
+
+
+def _demo_identity_keys() -> dict[str, str]:
+    import base64
+    import hashlib
+
+    hmac_key = base64.urlsafe_b64encode(
+        hashlib.sha256(_DEMO_KEY_SEED + b"|hmac").digest()
+    ).decode()
+    # Fernet wants a 32-byte urlsafe-base64 key, which is the same shape.
+    fernet_key = base64.urlsafe_b64encode(
+        hashlib.sha256(_DEMO_KEY_SEED + b"|fernet").digest()
+    ).decode()
+    return {
+        "IDENTITY_HMAC_KEY": hmac_key,
+        "CONTACT_ENCRYPTION_KEY": fernet_key,
+    }
+
+
+def demo_env(database_url: str) -> dict[str, str]:
+    """Everything a demonstration process needs, in one place."""
+    env = dict(os.environ)
+    env.update(_demo_identity_keys())
+    env["DATABASE_URL"] = database_url
+    env["AUTO_SEED_ON_BOOT"] = "false"
+    env["USSD_V2_ENABLED"] = "true"
+    return env
+
 
 def _run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kwargs)
@@ -147,7 +192,7 @@ def build_sqlite(assume_yes: bool) -> str:
         if answer != "yes":
             raise SystemExit("not confirmed; nothing was created")
 
-    env = dict(os.environ, DATABASE_URL=SQLITE_URL)
+    env = demo_env(SQLITE_URL)
     result = subprocess.run(
         [sys.executable, "-c",
          "import database; database.init_db(); print('schema created')"],
@@ -186,7 +231,7 @@ def migrate(assume_yes: bool) -> None:
         if answer != "yes":
             raise SystemExit("not confirmed; nothing was migrated")
 
-    env = dict(os.environ, DATABASE_URL=DATABASE_URL)
+    env = demo_env(DATABASE_URL)
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=BACKEND, env=env,
@@ -209,7 +254,7 @@ def _wait_for(url: str, seconds: int = 60) -> bool:
 
 
 def start_api(database_url: str = DATABASE_URL) -> subprocess.Popen:
-    env = dict(os.environ, DATABASE_URL=database_url, AUTO_SEED_ON_BOOT="false")
+    env = demo_env(database_url)
     print(f"api       : starting uvicorn on http://127.0.0.1:{API_PORT}")
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "main:app",
@@ -289,8 +334,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"    dashboard      http://127.0.0.1:{DASHBOARD_PORT}/index.html")
     print(f"    simulator      open tools/demo/simulator.html in a browser")
     print()
-    print(f"  seed and simulator both need:")
+    keys = _demo_identity_keys()
+    print("  the seed, the simulator and the preflight all need these three:")
     print(f"    set DATABASE_URL={database_url}")
+    print(f"    set IDENTITY_HMAC_KEY={keys['IDENTITY_HMAC_KEY']}")
+    print(f"    set CONTACT_ENCRYPTION_KEY={keys['CONTACT_ENCRYPTION_KEY']}")
+    print("    set USSD_V2_ENABLED=true")
+    print()
+    print("  (local demonstration keys, derived from a fixed string. Not")
+    print("   secrets, and never valid anywhere but this laptop.)")
     print()
     print("  next:  python scripts/seed_demo_local.py")
     print("  then:  python scripts/demo_preflight.py")
