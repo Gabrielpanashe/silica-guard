@@ -4,24 +4,30 @@
    one product, not two separate builds.
 ───────────────────────────────────────────── */
 :root {
-  --navy: #0A1628;
-  --card: #111F33;
-  --card-2: #16274A;
-  --teal: #028090;
-  --mint: #02C39A;
-  --purple: #7B2FBE;
-  --white: #FFFFFF;
-  --offwhite: #F0EDE8;
-  --muted: #8BA0B0;
-  --low: #02C39A;
-  --watch: #FFB800;
-  --orange: #FF8C00;
-  --refer: #FF3B3B;
-  --border: rgba(255,255,255,0.10);
-  --border-strong: rgba(255,255,255,0.20);
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  /* Light theme — values from mobile/src/theme/index.js `ui` palette
+     (Figma "Home Redesign"). Variable names kept so every existing rule
+     below re-themes without edits; --white/--offwhite now mean "ink". */
+  --navy: #F4F6FB;       /* page background */
+  --card: #FFFFFF;
+  --card-2: #F2F7FE;     /* soft inset surface */
+  --teal: #2563EB;       /* primary blue */
+  --mint: #2563EB;
+  --purple: #7C3AED;
+  --white: #0B1B3A;      /* headings / numbers */
+  --offwhite: #1E293B;   /* body text */
+  --muted: #64748B;
+  --low: #16A34A;
+  --watch: #D97706;
+  --orange: #EA580C;
+  --refer: #DC2626;
+  --border: #E6EAF2;
+  --border-strong: #D5DDEB;
+  --primary-deep: #0F2A5F;
+  --hero-end: #1E40AF;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --shadow: 0 4px 16px rgba(15,23,42,0.05);
 }
 
 * { box-sizing: border-box; }
@@ -34,7 +40,7 @@ html, body { margin: 0; padding: 0; }
 body {
   background: var(--navy);
   color: var(--offwhite);
-  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+  font-family: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
   line-height: 1.5;
 }
 .mono { font-family: ui-monospace, "Cascadia Code", Menlo, monospace; font-size: 0.85em; }
@@ -383,3 +389,96 @@ a.btn-ghost { text-decoration: none; display: inline-block; }
   margin-top: 6px;
 }
 .lookup-not-found { color: var(--muted); font-size: 13.5px; text-align: center; padding: 12px 0; }
+
+/* ── Ministry view (Dec 2026) ── */
+body.ministry-mode .sectionnav,
+body.ministry-mode #section-overview,
+body.ministry-mode #section-analysis,
+body.ministry-mode #section-miners,
+body.ministry-mode #section-screenings,
+body.ministry-mode #section-referrals,
+body.ministry-mode #section-watch,
+body.ministry-mode #section-outreach,
+body.ministry-mode #section-education { display: none; }
+.ministry-head { margin-bottom: 18px; }
+.ministry-title { font-size: 24px; font-weight: 900; margin: 0 0 6px; color: var(--white); }
+.ministry-note { font-size: 12.5px; color: var(--watch); margin: 0; }
+.min-gauge { position: relative; height: 34px; background: var(--card-2); border-radius: 999px; margin: 26px 0 10px; }
+.min-gauge-fill { height: 100%; width: 0; background: var(--mint); border-radius: 999px; transition: width .6s; }
+.min-gauge-line { position: absolute; left: 73%; top: -8px; bottom: -8px; border-left: 2px dashed var(--white); }
+.min-gauge-line span { position: absolute; top: -18px; left: 6px; font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--offwhite); }
+.min-funnel-row { display: grid; grid-template-columns: 130px 1fr 50px; gap: 12px; align-items: center; margin-bottom: 10px; font-size: 13.5px; }
+.min-funnel-bar { height: 26px; background: var(--card-2); border-radius: 6px; overflow: hidden; }
+.min-funnel-bar > div { height: 100%; background: var(--teal); min-width: 2px; }
+.min-funnel-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.min-repeat-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.min-repeat-step { background: var(--card-2); border-radius: var(--radius-md); padding: 10px 14px; text-align: center; font-size: 12px; color: var(--muted); }
+.min-repeat-step .tier-pill { display: inline-block; margin-bottom: 4px; }
+.min-repeat-arrow { color: var(--muted); font-size: 18px; }
+.min-repeat-caption { margin-top: 14px; font-size: 14px; color: var(--offwhite); }
+
+
+/* ═══ Light redesign (Dec 2026) — matches the mobile Home screen ═══ */
+.login-wrap { background: linear-gradient(160deg, #EFF4FF 0%, #F4F6FB 55%, #E0E9FF 100%); }
+.login-card { border: 1px solid var(--border); box-shadow: 0 12px 40px rgba(30,64,175,0.12); }
+#login-form input, .search-input, .filter-select { background: #fff; color: var(--white); border: 1.5px solid var(--border-strong); }
+#login-form input:focus, .search-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+#login-btn, #lookup-btn, #confirm-btn, .btn-schedule {
+  background: linear-gradient(135deg, var(--primary-deep), var(--teal)); color: #fff; border: none;
+  box-shadow: 0 8px 20px rgba(37,99,235,0.25);
+}
+.btn-schedule:hover { color: #fff; }
+.brand-word { color: var(--muted); }
+.brand-accent { color: var(--primary-deep); }
+.brand-dot { color: #0D9488; }
+
+.topbar { background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--border); }
+.btn-ghost { background: #fff; color: var(--offwhite); border: 1px solid var(--border-strong); }
+.btn-ghost:hover { border-color: var(--teal); color: var(--teal); background: #EFF4FF; }
+.role-badge { background: #EFF4FF; color: var(--teal); border: 1px solid #C7D7FE; }
+.sectionnav { background: var(--navy); border-bottom: none; }
+.sectionnav a:hover { background: #E0E9FF; color: #1D4ED8; }
+
+.stat { border: 1px solid var(--border); box-shadow: var(--shadow); text-align: left; position: relative; overflow: hidden; }
+.stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--teal); }
+.stat-value { color: var(--white); font-size: 32px; }
+.card { border: 1px solid var(--border); box-shadow: var(--shadow); }
+
+.tier-pill.GREEN  { background: #DCFCE7; color: #15803D; }
+.tier-pill.YELLOW { background: #FFFBEB; color: #B45309; }
+.tier-pill.ORANGE { background: #FFEDD5; color: #C2410C; }
+.tier-pill.RED    { background: #FEF2F2; color: #B91C1C; }
+.status-pill { background: #EFF4FF; color: #1D4ED8; }
+.status-pill.attended, .status-pill.closed { background: #DCFCE7; color: #15803D; }
+.status-pill.escalated { background: #FEF2F2; color: #B91C1C; }
+.action-btn { background: #fff; color: var(--offwhite); }
+.action-btn:hover { border-color: var(--teal); color: var(--teal); }
+.miner-row:hover { background: #F8FAFF; }
+.miner-detail { background: #F8FAFF; }
+.outreach-form { background: #F8FAFF; border: 1px dashed #A5B8F3; }
+.report-badge.ready, .live-pill { color: #15803D; }
+.report-badge.ready { background: #DCFCE7; }
+.report-badge.pending { background: #FFFBEB; color: #B45309; }
+.miner-history-gap { color: var(--teal); }
+.narrative-card { border-left: 4px solid var(--purple); background: linear-gradient(135deg, #fff, #F8F5FF); }
+.ai-pill { background: #F3EEFF; color: #6D28D9; border: 1px solid #DDD0FB; }
+.lookup-attended-banner { background: #DCFCE7; border-color: #86EFAC; color: #15803D; }
+.lookup-factor-chip { background: #EFF4FF; color: #1D4ED8; border-color: #C7D7FE; }
+.wake-banner { background: #FFFBEB; border-color: #FDE68A; color: #B45309; }
+.error-banner { background: #FEF2F2; border-color: #FECACA; color: #B91C1C; }
+.min-gauge-fill { background: linear-gradient(90deg, var(--teal), #0D9488); }
+.ministry-note { color: #B45309; }
+
+/* Hero stat strip (analysis section) */
+.hero-card {
+  background: linear-gradient(135deg, #0B1B3A, #1E40AF); color: #fff; border-radius: var(--radius-lg);
+  padding: 24px 28px; margin-bottom: 16px; box-shadow: 0 12px 28px rgba(30,58,138,0.25);
+  display: flex; gap: 28px; align-items: center; flex-wrap: wrap;
+}
+.hero-card .hero-big { font-size: 46px; font-weight: 900; letter-spacing: -1.5px; color: #5EEAD4; line-height: 1; }
+.hero-card .hero-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; opacity: .8; margin-top: 6px; }
+.hero-card .hero-text { flex: 1; min-width: 220px; font-size: 14px; line-height: 1.6; opacity: .92; }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.grid-3 .card, .grid-2 .card { margin-bottom: 0; }
+.chart-box.tall { height: 280px; }
+.chart-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 70px 0; }
