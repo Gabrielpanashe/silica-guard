@@ -203,14 +203,22 @@ def test_missing_shona_text_blocks_the_adapter(client):
 # --------------------------------------------------------- the dormant path
 
 def test_the_live_route_is_unchanged_while_dormant(client):
-    """The demonstration must be unaffected: the route still calls the model
-    and still answers in the same shape.
+    """The demonstration must be unaffected: while the adapter is dormant the
+    live route still classifies the old way and answers in the same shape.
 
-    **The model call is patched, as every other test of this route does.**
-    The first version of this test called the real one, which passed locally
-    because a developer `.env` holds a key and failed in CI, which has none —
-    an environment-dependent test, and the kind that reads as evidence while
-    proving only that somebody's machine was configured.
+    **The proxy for "the adapter has not taken over" changed on 9 December
+    2026.** This test used to assert that the route still called the model,
+    because that was what the live path did. Item 1.9 removed the model and
+    put `services/prototype_classifier.classify` on that path instead, so
+    asserting a Gemini call now asserts a thing that cannot happen and the
+    test failed on an `AttributeError` from `patch` rather than on anything
+    about the adapter.
+
+    The intent is unchanged and is the point of the gate: while dormant, a
+    screening must go through the prototype classifier and **not** through
+    the v2 pipeline. Patched rather than called for real for the same reason
+    as before — an unpatched dependency makes this a test of whose machine
+    is configured.
     """
     from unittest.mock import patch
 
@@ -223,8 +231,10 @@ def test_the_live_route_is_unchanged_while_dormant(client):
     miner_id = miner.id
     db.close()
 
-    with patch("routers.screening.assess_risk", return_value={
-        "tier": "YELLOW", "confidence": 0.82,
+    with patch("routers.screening.classify", return_value={
+        "tier": "YELLOW", "confidence": 0.75,
+        "score": 0, "method": "prototype_rules_v1",
+        "red_flags": [], "override_fired": False,
         "contributing_factors": ["test factor"],
         "explanation_english": "test explanation",
     }) as called:
@@ -237,9 +247,10 @@ def test_the_live_route_is_unchanged_while_dormant(client):
     assert response.status_code == 200, response.text
     assert response.json()["tier"] in ("GREEN", "YELLOW", "ORANGE", "RED")
     assert called.called, (
-        "while dormant the route must still go through the model path -- if "
-        "it stopped, the adapter has taken over without its conditions being "
-        "met, which is the one thing the gate exists to prevent"
+        "while dormant the route must still classify through "
+        "services/prototype_classifier -- if it stopped, the adapter has "
+        "taken over without its conditions being met, which is the one thing "
+        "this gate exists to prevent"
     )
 
 
