@@ -6,6 +6,10 @@
 // ── CONFIG ────────────────────────────────────────────────────
 const BASE_URL = 'https://silicaguard-backend.onrender.com';
 
+// The Intelligence Dashboard (dashboard/) — a separate static web page, not
+// part of this app. Opened in the phone's own browser.
+export const DASHBOARD_URL = 'https://silicaguard-dashboard.onrender.com';
+
 // In-memory token store (replace with SecureStore in production)
 let _token = null;
 

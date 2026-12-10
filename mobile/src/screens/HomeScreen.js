@@ -17,7 +17,7 @@ import BottomNav from '../components/BottomNav';
 import NotificationsSheet from '../components/NotificationsSheet';
 import MineSitePicker from '../components/MineSitePicker';
 import { useOutreachSite, localDateKey } from '../context/OutreachSiteContext';
-import { getDashboardToday, getFacilities, createOutreachVisit } from '../services/api';
+import { getDashboardToday, getFacilities, createOutreachVisit, DASHBOARD_URL } from '../services/api';
 import { getPendingScreenings, syncPendingScreenings } from '../services/offlineQueue';
 import { buildNotifications, getSeenIds, markSeen } from '../services/notificationsFeed';
 import UsersIcon from '../../assets/icons/stat-users.svg';
@@ -38,11 +38,6 @@ import SchedulePlus from '../../assets/icons/schedule-plus.svg';
 // Added: "Confirm today's site", today's-visit progress, a sync button,
 // the notifications bell, pull-to-refresh, a real date picker in the
 // Schedule Visit sheet, and toasts instead of blocking alerts.
-
-// The Intelligence Dashboard (dashboard/, 9-10 August) — a separate static
-// web page, not part of this app, deployed to Render as a Static Site.
-// Opened in the phone's own browser.
-const DASHBOARD_URL = 'https://silicaguard-dashboard.onrender.com';
 
 const EMPTY_TODAY = {
   screened_today: 0,
@@ -268,7 +263,7 @@ export default function HomeScreen({ navigation }) {
     if (key === 'log') openWorklist('log');
     else if (key === 'stats') openOutreachStats();
     else if (key === 'dashboard') openDashboard();
-    else if (key === 'settings') Toast.info('Settings is coming soon');
+    else if (key === 'settings') navigation.navigate('Settings');
   };
 
   return (

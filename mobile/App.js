@@ -15,6 +15,7 @@ import ReferralScreen from './src/screens/ReferralScreen';
 import WorklistScreen from './src/screens/WorklistScreen';
 import OutreachStatsScreen from './src/screens/OutreachStatsScreen';
 import SyncStatusScreen from './src/screens/SyncStatusScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
 import { useFonts } from 'expo-font';
 import {
   Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold,
@@ -98,6 +99,7 @@ export default function App() {
             <Stack.Screen name="Worklist" component={WorklistScreen} />
             <Stack.Screen name="OutreachStats" component={OutreachStatsScreen} />
             <Stack.Screen name="SyncStatus" component={SyncStatusScreen} />
+            <Stack.Screen name="Settings" component={SettingsScreen} />
           </Stack.Navigator>
         </NavigationContainer>
       </OutreachSiteProvider>

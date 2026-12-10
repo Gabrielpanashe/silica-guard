@@ -13,7 +13,7 @@ import SettingsIcon from '../../assets/icons/tab-settings.svg';
  * Settings) — same four destinations, plus Home.
  *
  * A plain component rather than @react-navigation/bottom-tabs on purpose:
- * Dashboard opens an external web page and Settings has no screen yet, so
+ * Dashboard opens an external web page and the others push stack screens, so
  * these aren't real tabs. Revisit once more redesigned screens carry the
  * nav.
  *
