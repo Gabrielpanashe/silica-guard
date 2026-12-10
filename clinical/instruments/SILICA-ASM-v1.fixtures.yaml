@@ -1,0 +1,332 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  SILICA-ASM v1 regression fixtures — APPROVED on the same relayed
+#  attestation as the instrument, and carrying the same caveat.
+#
+#  Every expectation here was derived by hand from the four tier profiles
+#  Gabriel supplied on 10 December 2026, **before** the engine was run, then
+#  checked against it. Not the other way round: a fixture file written by
+#  running the code and recording whatever it said would assert nothing.
+#
+#  THREE PROFILES ARE THE DOWNGRADE. `dyspnoea_level_3`,
+#  `chest_pain_level_3` and `past_pulmonary_level_3` assert Level 3 for
+#  answers that were Level 4 before this version. They are the record that
+#  the change was made deliberately rather than noticed later. If the
+#  Clinical Lead decides those should be Level 4, these three expectations
+#  change and the instrument gains three safety rules, as version 2 —
+#  an approved version is immutable.
+#
+#  ONE PROFILE IS A CONSEQUENCE NOBODY CHOSE. `trajectory_cannot_fire` pins
+#  the fact that longitudinal deterioration is inert in this version: the
+#  engine detects worsening as a move to a higher-SCORING answer and this
+#  specification has no scores, so nothing can ever be detected as worsening.
+#  Module 2 of four is off until the questions carry scores.
+# ─────────────────────────────────────────────────────────────────────────────
+
+instrument: SILICA-ASM
+version: 1
+status: approved
+approved_by: "Gabriel, Clinical Lead (authored 10 December 2026; recorded by Panashe M. Chandiwana on his attestation, not entered by Gabriel directly)"
+approved_at: "2026-12-10"
+notes: >-
+  Covers all four tiers, each of the three supplied red flags, the unknown
+  escalation, a partially answered session, and the trajectory consequence of
+  an unscored instrument. The baseline answer set is every symptom negative
+  with under a year of exposure; each profile changes only what it names.
+
+profiles:
+
+  # ── Tier 1: the baseline ────────────────────────────────────────────────
+  - name: Nothing reported, under a year of exposure, PPE worn
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: GREEN
+      tiers: { silicosis: GREEN }
+      overrides: []
+      deterioration_changed: false
+
+  # ── Tier 1 boundary: long exposure is not enough on its own ─────────────
+  # The supplied Tier 2 profile requires long exposure AND poor compliance.
+  - name: Over a year of exposure but PPE consistently worn
+    answers:
+      DUST_EXPOSURE_MONTHS: over_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: GREEN
+      tiers: { silicosis: GREEN }
+      overrides: []
+
+  # ── Tier 2: unprotected cumulative exposure ─────────────────────────────
+  - name: Over a year of exposure with no respirator use
+    answers:
+      DUST_EXPOSURE_MONTHS: over_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "no"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  # ── Tier 2: a mild isolated symptom ─────────────────────────────────────
+  # TODO-CLINICAL: the supplied Tier 2 text names Q3 and glosses it as "an
+  # occasional cough", but Q3 is sputum production. Transcribed by number.
+  - name: Productive cough only, short exposure
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "yes"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: YELLOW
+      tiers: { silicosis: YELLOW }
+      overrides: []
+
+  # ── Tier 3: a core chronic symptom ──────────────────────────────────────
+  - name: Persistent cough over three weeks
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "yes"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  # ── Tier 3, and a DOWNGRADE from the live rules ─────────────────────────
+  # Severe breathlessness is a hard Level 4 with a 48-hour window today.
+  - name: dyspnoea_level_3 — exertional breathlessness only (Level 4 today)
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "yes"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: chest_pain_level_3 — chest pain only (Level 4 today)
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "yes"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  - name: past_pulmonary_level_3 — prior TB or lung disease (Level 4 today)
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "yes"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+
+  # ── Tier 4: haemoptysis, a gap the live rules do not cover at all ───────
+  - name: Haemoptysis — scores nothing under the live instrument
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "yes"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      # The tier before any safety rule ran. Asserting both is what
+      # distinguishes "the red flag fired" from "it was already Level 4".
+      scored_tiers: { silicosis: GREEN }
+      overrides: [haemoptysis_red]
+
+  # ── Tier 4: the tuberculosis co-screen ──────────────────────────────────
+  - name: Constitutional symptoms suggesting active tuberculosis
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "yes"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: GREEN }
+      overrides: [constitutional_tb_red]
+
+  # ── Tier 4, and THE CONFLICT ────────────────────────────────────────────
+  # TODO-CLINICAL: the supplied Tier 2 profile uses this same question for
+  # "minor fatigue" and the supplied Tier 4 profile for "severe progressive
+  # physical decline". One yes/no cannot tell those apart, so this profile
+  # pins the safe resolution — Level 4 — which is probably not what was
+  # meant. Needs graded options, or removal from one of the two tiers.
+  - name: Progressive fatigue only — resolved toward Level 4, unresolved in the source
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "yes"
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      overrides: [progressive_decline_red]
+
+  # ── a red flag outranks a symptom, and is applied last ──────────────────
+  - name: Persistent cough and haemoptysis — the override wins
+    answers:
+      DUST_EXPOSURE_MONTHS: over_12
+      PERSISTENT_COUGH: "yes"
+      SPUTUM_PRODUCTION: "yes"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "yes"
+      PPE_COMPLIANCE: "no"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: RED
+      tiers: { silicosis: RED }
+      scored_tiers: { silicosis: ORANGE }
+      overrides: [haemoptysis_red]
+
+  # ── an unanswered red flag must not read as a negative (§12.2 item 10) ──
+  # Not supplied; added as an engineering rule, with the tier to confirm.
+  - name: Haemoptysis left unanswered — escalated rather than treated as absent
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: unknown
+      PPE_COMPLIANCE: "yes"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      scored_tiers: { silicosis: GREEN }
+      overrides: [unknown_red_flag_escalates]
+
+  # ── a partially answered instrument produces no tier at all (§13.1) ─────
+  - name: Three questions unanswered — no tier, not a provisional one
+    answers:
+      DUST_EXPOSURE_MONTHS: under_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+    expect:
+      incomplete: true
+
+  # ── the trajectory consequence of an unscored instrument ────────────────
+  # TODO-CLINICAL. The engine detects worsening as a move to a higher-SCORING
+  # answer on a tracked question. This specification has no scores, so
+  # nothing can ever be detected as worsening — the miner below went from no
+  # cough to a persistent cough between screenings and the trajectory flag
+  # stays false. His tier still rises, because the tier rules see the new
+  # answer; what is lost is the escalation that `docs/VALIDATION.md` calls
+  # the compensating mechanism for a symptom questionnaire's limited
+  # sensitivity. Module 2 of four is inert until the questions carry scores.
+  - name: trajectory_cannot_fire — worsened between screenings, no trajectory detected
+    answers:
+      DUST_EXPOSURE_MONTHS: over_12
+      PERSISTENT_COUGH: "yes"
+      SPUTUM_PRODUCTION: "yes"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "no"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    previous_answers:
+      DUST_EXPOSURE_MONTHS: over_12
+      PERSISTENT_COUGH: "no"
+      SPUTUM_PRODUCTION: "no"
+      EXERTIONAL_DYSPNOEA: "no"
+      CHEST_PAIN_TIGHTNESS: "no"
+      CONSTITUTIONAL_SYMPTOMS: "no"
+      HAEMOPTYSIS: "no"
+      PPE_COMPLIANCE: "no"
+      PAST_PULMONARY_HISTORY: "no"
+      PROGRESSIVE_FATIGUE: "no"
+    expect:
+      primary_tier: ORANGE
+      tiers: { silicosis: ORANGE }
+      overrides: []
+      deterioration_changed: false

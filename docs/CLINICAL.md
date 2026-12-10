@@ -9,7 +9,7 @@ The instrument is the clinical heart of the system. It is currently **on the cri
 | Version | Status | Approver | Date | Notes |
 |---|---|---|---|---|
 | Deployed draft (10 questions, `backend/questions.py`) | Draft, never signed off | — | — | Built July 2026 for the Healthathon. No citations. See *Corrections required*. |
-| Instrument version one | Not yet drafted | Gabriel | Due Week 6, 30 Oct 2026 (draft); Week 18, 22 Jan 2027 (signed and loaded as immutable) | See `ROADMAP.md` |
+| **Instrument version one — `SILICA-ASM` v1** | **Approved and loaded, 10 December 2026** | Gabriel, Clinical Lead — **relayed attestation**, recorded by Panashe; not entered by Gabriel on the pull request | 10 Dec 2026 | `clinical/instruments/SILICA-ASM-v1.yaml`. Ten questions, four tiers, three red flags. **Eight consequences were found after he authored it and are unconfirmed by him — four of them tier downgrades.** No citations (every field reads `TODO-CLINICAL`), no Shona, no Ndebele. See `SILICA-ASM-v1.REVIEW-NOTES.md`. |
 
 ## Construction methodology
 
