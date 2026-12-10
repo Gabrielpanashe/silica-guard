@@ -44,7 +44,7 @@ def test_duplicate_phone_returns_409(client):
 def test_screen_miner_persists_and_returns_result(client):
     miner_id = _register_miner(client, phone="+263700000003")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -62,7 +62,7 @@ def test_screen_miner_persists_and_returns_result(client):
 def test_second_screening_links_previous_screening_id(client):
     miner_id = _register_miner(client, phone="+263700000009")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         first = client.post(
             "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
         ).json()
@@ -77,7 +77,7 @@ def test_second_screening_links_previous_screening_id(client):
 def test_offline_fallback_used_marks_screening_provisional(client):
     miner_id = _register_miner(client, phone="+263700000010")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen",
             json={
@@ -91,7 +91,7 @@ def test_offline_fallback_used_marks_screening_provisional(client):
 
 
 def test_screen_unknown_miner_returns_404(client):
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen", json={"miner_id": 999999, "answers": _ten_answers()}
         )
@@ -107,7 +107,7 @@ def test_screen_empty_answers_rejected(client):
 def test_screen_response_carries_advice_line_and_deterioration(client):
     miner_id = _register_miner(client, phone="+263700000011")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -122,7 +122,7 @@ def test_screen_response_carries_advice_line_and_deterioration(client):
 def test_screen_response_carries_explanation_shona(client):
     miner_id = _register_miner(client, phone="+263700000018")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -142,7 +142,7 @@ def test_screen_response_carries_real_referral_code_for_red_tier(client):
     miner_id = _register_miner(client, phone="+263700000021")
     red_result = {**FAKE_RESULT, "tier": "RED"}
 
-    with patch("routers.screening.assess_risk", return_value=red_result):
+    with patch("routers.screening.classify", return_value=red_result):
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -167,7 +167,7 @@ def test_screen_response_has_no_referral_code_for_non_referred_tiers(client):
     None, not an empty string or a stale value from another request."""
     miner_id = _register_miner(client, phone="+263700000022")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):  # YELLOW
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):  # YELLOW
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -183,7 +183,7 @@ def test_green_tier_sends_screening_result_sms_not_referral(client):
     miner_id = _register_miner(client, phone="+263700000019")
     green_result = {**FAKE_RESULT, "tier": "GREEN"}
 
-    with patch("routers.screening.assess_risk", return_value=green_result), \
+    with patch("routers.screening.classify", return_value=green_result), \
          patch.object(notifications, "send_screening_result_sms", return_value=True) as mock_sms:
         resp = client.post(
             "/api/screen",
@@ -212,7 +212,7 @@ def test_red_tier_does_not_call_screening_result_sms_directly(client):
     miner_id = _register_miner(client, phone="+263700000020")
     red_result = {**FAKE_RESULT, "tier": "RED"}
 
-    with patch("routers.screening.assess_risk", return_value=red_result), \
+    with patch("routers.screening.classify", return_value=red_result), \
          patch.object(notifications, "send_screening_result_sms", return_value=True) as mock_sms:
         resp = client.post(
             "/api/screen",
@@ -237,7 +237,7 @@ def test_screen_hard_red_flag_overrides_ai_tier_even_when_ai_says_green(client):
     answers = _ten_answers()
     answers[0] = {"question_code": "BREATHLESSNESS", "answer_value": "severe", "answer_score": 5}
 
-    with patch("routers.screening.assess_risk", return_value=green_from_model):
+    with patch("routers.screening.classify", return_value=green_from_model):
         resp = client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": answers, "channel": "APP"},
@@ -250,7 +250,7 @@ def test_screen_hard_red_flag_overrides_ai_tier_even_when_ai_says_green(client):
 def test_second_screening_with_worsened_symptom_escalates_tier(client):
     miner_id = _register_miner(client, phone="+263700000013")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         first_answers = _ten_answers()
         first_answers[0] = {"question_code": "COUGH_DURATION", "answer_value": "no", "answer_score": 0}
         client.post(
@@ -290,7 +290,7 @@ def test_screen_explicit_outreach_visit_id_links_and_increments_count(client):
     miner_id = _register_miner(client, phone="+263700000014")
     visit_id = _seed_outreach_visit("Test Site", "2026-01-01")  # not date-matched — explicit wins anyway
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         client.post(
             "/api/screen",
             json={
@@ -321,7 +321,7 @@ def test_screen_implicit_app_channel_matches_active_visit_by_site(client):
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     visit_id = _seed_outreach_visit("Test Site", today)  # same site as _register_miner's default
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "APP"},
@@ -343,7 +343,7 @@ def test_screen_ussd_channel_never_auto_links_even_with_matching_visit(client):
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     _seed_outreach_visit("Test Site", today)
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         client.post(
             "/api/screen",
             json={"miner_id": miner_id, "answers": _ten_answers(), "channel": "USSD"},
@@ -363,7 +363,7 @@ def test_screen_ussd_channel_never_auto_links_even_with_matching_visit(client):
 def test_screen_unknown_explicit_outreach_visit_id_degrades_to_none(client):
     miner_id = _register_miner(client, phone="+263700000017")
 
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
+    with patch("routers.screening.classify", return_value=FAKE_RESULT):
         resp = client.post(
             "/api/screen",
             json={
@@ -386,84 +386,94 @@ def test_screen_unknown_explicit_outreach_visit_id_degrades_to_none(client):
     assert screening["outreach_visit_id"] is None
 
 
-def test_screen_ai_failure_returns_502(client):
-    miner_id = _register_miner(client, phone="+263700000005")
+# ------------------------------------------------------------------
+# The three tests that used to live here covered a failure mode that no
+# longer exists. `POST /api/screen` called Gemini for the base tier, so the
+# call could fail, return 502, and — the part that mattered — **delete the
+# just-committed screening and its answers** so a mobile retry would not
+# accumulate duplicate rows. That delete was a real fix for a real incident
+# (23 August 2026: one miner accumulated eighteen rows during a Gemini
+# flakiness window), but it broke §10.3's rule that a completed screening is
+# never discarded.
+#
+# Item 1.9 removed the thing that could fail rather than keeping the
+# compensation for it. `services/prototype_classifier.classify` touches no
+# network and no database, so there is no 502 and nothing to clean up. The
+# duplicate-row problem is solved properly on the v2 route by
+# `client_session_uuid` idempotency, which returns the first session's
+# stored result instead of re-classifying.
+#
+# What replaces them asserts the guarantee that is now true, because the
+# absence of a test is not evidence of a property.
+# ------------------------------------------------------------------
 
-    with patch(
-        "routers.screening.assess_risk", side_effect=RuntimeError("Gemini is down")
-    ):
-        resp = client.post(
-            "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
-        )
 
-    assert resp.status_code == 502
-    assert resp.json()["detail"] == "AI risk engine unavailable, please retry"
-
-
-def test_screen_ai_failure_leaves_no_orphaned_screening_row(client):
-    """23 August 2026 — real bug found live: a failed AI call used to leave
-    the already-committed screening+answers permanently orphaned (tier
-    forever NULL), and every mobile retry (services/offlineQueue.js, fires
-    on every HomeScreen focus) created a brand-new row on top rather than
-    completing that one — one miner accumulated 18 rows during a real
-    Gemini flakiness window, inflating screened_today/the dashboard's
-    Miners screening_count. A 502 must now clean up after itself so a
-    retry starts from zero rows, not N."""
+def test_a_screening_is_never_discarded(client):
+    """§10.3, and the inversion of the deleted behaviour: the answers and the
+    screening survive, because nothing on this path can fail after they are
+    committed."""
     from db_models import Screening, ScreeningAnswer
 
-    miner_id = _register_miner(client, phone="+263700000006")
-
-    with patch(
-        "routers.screening.assess_risk", side_effect=RuntimeError("Gemini is down")
-    ):
-        client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
-        client.post("/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()})
-
-    db = database.get_fresh_session()
-    try:
-        assert db.query(Screening).filter_by(miner_id=miner_id).count() == 0
-        assert db.query(ScreeningAnswer).count() == 0
-    finally:
-        db.close()
-
-    # Once the AI recovers, a "retry" (a fresh POST /api/screen, exactly
-    # what the mobile app's offline queue does) produces exactly one row.
-    with patch("routers.screening.assess_risk", return_value=FAKE_RESULT):
-        resp = client.post(
-            "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
-        )
+    miner_id = _register_miner(client, phone="+263700000005")
+    resp = client.post(
+        "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
+    )
     assert resp.status_code == 200
 
     db = database.get_fresh_session()
     try:
         assert db.query(Screening).filter_by(miner_id=miner_id).count() == 1
+        assert db.query(ScreeningAnswer).count() == 10
     finally:
         db.close()
 
 
-def test_screen_ai_failure_decrements_outreach_screened_count(client):
-    """The screened_count increment (for a screening linked to an outreach
-    visit) must roll back alongside the orphaned row, or a failed attempt
-    would permanently inflate a visit's live headcount."""
-    from db_models import OutreachVisit
+def test_the_router_no_longer_has_a_path_that_deletes_a_screening(client):
+    """Read from the AST rather than by searching the text, because the
+    source still *discusses* the delete in a comment explaining why it is
+    gone — the same false positive the clinical-constant guard hit."""
+    import ast
+    import pathlib
 
-    visit_resp = client.post(
-        "/api/outreach",
-        json={"site": "Sherwood Mine", "scheduled_date": "2026-09-01", "expected_headcount": 5},
+    tree = ast.parse(
+        (pathlib.Path(__file__).resolve().parents[1] / "routers" / "screening.py")
+        .read_text(encoding="utf-8")
     )
-    visit_id = visit_resp.json()["id"]
+    deletes = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "delete"
+    ]
+    assert deletes == [], (
+        "routers/screening.py calls .delete(); a completed screening is "
+        "never discarded (ARCHITECTURE.md §10.3)"
+    )
+
+
+def test_the_tier_is_produced_without_any_patching(client):
+    """The point of the whole change: no mock, no model, a real tier from the
+    real rule. `_ten_answers()` scores 10, which is Level 2."""
     miner_id = _register_miner(client, phone="+263700000007")
+    resp = client.post(
+        "/api/screen", json={"miner_id": miner_id, "answers": _ten_answers()}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["tier"] == "YELLOW", body
+    assert body["confidence"] == 0.75
 
-    with patch(
-        "routers.screening.assess_risk", side_effect=RuntimeError("Gemini is down")
-    ):
-        client.post(
-            "/api/screen",
-            json={"miner_id": miner_id, "outreach_visit_id": visit_id, "answers": _ten_answers()},
-        )
 
-    db = database.get_fresh_session()
-    try:
-        assert db.get(OutreachVisit, visit_id).screened_count == 0
-    finally:
-        db.close()
+def test_a_red_flag_reaches_level_four_with_no_mock_in_sight(client):
+    """The handset bug's server-side twin: severe breathlessness alone."""
+    miner_id = _register_miner(client, phone="+263700000008")
+    answers = _ten_answers()
+    answers[0] = {
+        "question_code": "BREATHLESSNESS",
+        "answer_value": "severe",
+        "answer_score": 5,
+    }
+    resp = client.post(
+        "/api/screen", json={"miner_id": miner_id, "answers": answers, "channel": "APP"}
+    )
+    assert resp.json()["tier"] == "RED"

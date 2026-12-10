@@ -73,13 +73,15 @@ async function loadAll() {
       fetchJSON('/api/referrals', { headers: authHeaders() }),
       fetchJSON('/api/outreach', { headers: authHeaders() }),
       fetchJSON('/api/miners', { headers: authHeaders() }),
-      fetchJSON('/api/screenings?limit=100', { headers: authHeaders() }),
+      fetchJSON('/api/screenings?limit=500', { headers: authHeaders() }),
       fetchJSON('/api/dashboard/today', {}), // unauthenticated by design, no headers needed
       fetchJSON('/api/mines', {}), // unauthenticated by design, powers the outreach form's site datalist
       fetchJSON('/api/facilities', {}), // unauthenticated by design, powers the Facilities Map
     ]);
     showWakeBanner(false);
     renderStats(week, referrals, today);
+    renderMinistry(week, referrals, miners);
+    renderAnalysis(week, referrals, screenings);
     renderTierChart(week.tier_distribution);
     renderNarrative(week.ai_narrative);
     renderSiteBreakdown(week.site_breakdown);
@@ -119,7 +121,7 @@ function renderStats(week, referrals, today) {
 // 2026 — previously raw CSS height/width bars, see index.html's head
 // comment on the dashboard's tech-stack decision) ──────────────────────
 const TIER_ORDER = ['GREEN', 'YELLOW', 'ORANGE', 'RED'];
-const TIER_COLOUR = { GREEN: '#02C39A', YELLOW: '#FFB800', ORANGE: '#FF8C00', RED: '#FF3B3B' };
+const TIER_COLOUR = { GREEN: '#16A34A', YELLOW: '#F59E0B', ORANGE: '#EA580C', RED: '#DC2626' };
 
 // Chart.js instances are kept here and destroyed before every re-render —
 // loadAll() runs on every login, manual refresh, and 45s auto-refresh tick,
@@ -130,9 +132,9 @@ let _siteChart = null;
 
 // Dark theme to match style.css's --card/--muted/--border tokens — Chart.js
 // defaults to a light-mode grid/text colour that would be unreadable here.
-Chart.defaults.color = '#8BA0B0';
-Chart.defaults.borderColor = 'rgba(255,255,255,0.10)';
-Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
+Chart.defaults.color = '#64748B';
+Chart.defaults.borderColor = '#E6EAF2';
+Chart.defaults.font.family = "'Inter', 'Segoe UI', system-ui, sans-serif";
 
 function renderTierChart(distribution) {
   const counts = TIER_ORDER.map((t) => distribution?.[t] ?? 0);
@@ -145,7 +147,7 @@ function renderTierChart(distribution) {
       datasets: [{
         data: counts,
         backgroundColor: TIER_ORDER.map((t) => TIER_COLOUR[t]),
-        borderColor: '#111F33',
+        borderColor: '#FFFFFF',
         borderWidth: 2,
       }],
     },
@@ -179,8 +181,8 @@ function renderSiteBreakdown(sites) {
       labels: sorted.map((s) => s.mine_site),
       datasets: [{
         data: sorted.map((s) => s.count),
-        backgroundColor: '#02C39A',
-        borderRadius: 4,
+        backgroundColor: '#2563EB',
+        borderRadius: 6,
         maxBarThickness: 28,
       }],
     },
@@ -190,7 +192,7 @@ function renderSiteBreakdown(sites) {
       maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
-        x: { ticks: { precision: 0 }, grid: { color: 'rgba(255,255,255,0.06)' } },
+        x: { ticks: { precision: 0 }, grid: { color: '#EEF2F8' } },
         y: { grid: { display: false } },
       },
     },
@@ -205,7 +207,7 @@ function renderSiteBreakdown(sites) {
 // tables have no coordinates in the schema at all, a real gap, not
 // attempted this close to submission (see docs/DEMO_GUIDE.md Section 11).
 let _facilitiesMap = null;
-const LEVEL_COLOUR = { district_hospital: '#FF3B3B', clinic: '#02C39A' };
+const LEVEL_COLOUR = { district_hospital: '#FF3B3B', clinic: '#2563EB' };
 
 function renderFacilitiesMap(facilities) {
   const el = $('facilities-map');
@@ -561,8 +563,8 @@ function renderMinerTrendChart(detailEl, worker) {
       datasets: [{
         data: oldestFirst.map((s) => TIER_ORDINAL[s.tier] ?? null),
         stepped: true,
-        borderColor: '#02C39A',
-        backgroundColor: 'rgba(2,195,154,0.15)',
+        borderColor: '#2563EB',
+        backgroundColor: 'rgba(37,99,235,0.12)',
         fill: true,
         pointBackgroundColor: oldestFirst.map((s) => TIER_COLOUR[s.tier] || '#8BA0B0'),
         pointRadius: 5,
@@ -586,7 +588,7 @@ function renderMinerTrendChart(detailEl, worker) {
             stepSize: 1,
             callback: (v) => TIER_ORDER[v - 1] || '',
           },
-          grid: { color: 'rgba(255,255,255,0.06)' },
+          grid: { color: '#EEF2F8' },
         },
         x: { grid: { display: false } },
       },
@@ -724,4 +726,200 @@ if (_token) {
   $('dashboard').hidden = false;
   loadAll();
   startAutoRefresh();
+}
+
+
+// ── MINISTRY VIEW (Dec 2026) ──────────────────────────────────
+// Read-only, built from the same v1 responses loadAll() already fetched.
+// "Confirmed" = clinic staff entered the referral code (attended_at set, or
+// status attended/closed). The backend's referral_completion_rate counts
+// only status 'closed', so it is NOT used here.
+const BASELINE_COMPLETION = 73; // docs/FIGURES.md: Kunda Nqob'iTB published report, approved baseline
+let _ministryRepeatKey = null;
+
+function parseApiTime(s) {
+  if (!s) return null;
+  const t = new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z').getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
+function renderMinistry(week, referrals, miners) {
+  const confirmed = referrals.filter((r) => r.attended_at || ['attended', 'closed'].includes(r.status));
+  const reminded = referrals.filter((r) => r.reminder_stage > 0 || ['reminded', 'escalated'].includes(r.status) || confirmed.includes(r));
+  const rate = referrals.length ? Math.round((confirmed.length / referrals.length) * 100) : null;
+
+  $('min-screened').textContent = week.total_screened;
+  $('min-referred').textContent = referrals.length;
+  $('min-confirmed').textContent = confirmed.length;
+  $('min-rate').textContent = rate == null ? '—' : `${rate}%`;
+  $('min-gauge-caption').textContent = rate == null
+    ? 'No referrals yet.'
+    : `${confirmed.length} of ${referrals.length} referrals confirmed at a clinic, on demonstration data. This is not evidence of real-world performance.`;
+  drawChart('min-gauge', {
+    type: 'bar',
+    data: {
+      labels: ['SilicaGuard (demo)', 'Baseline'],
+      datasets: [{ data: [rate || 0, BASELINE_COMPLETION], backgroundColor: ['#2563EB', '#CBD5E1'], borderRadius: 8, maxBarThickness: 34 }],
+    },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (i) => ` ${i.raw}%` } } },
+      scales: { x: { min: 0, max: 100, ticks: { callback: (v) => `${v}%` }, grid: { color: '#EEF2F8' } }, y: { grid: { display: false } } },
+    },
+  });
+  drawFunnel('min-funnel', week.total_screened, referrals.length, reminded.length, confirmed.length);
+  const gaps = confirmed
+    .map((r) => (parseApiTime(r.attended_at) - parseApiTime(r.created_at)) / 86400000)
+    .filter((d) => Number.isFinite(d) && d >= 0);
+  $('min-days').textContent = gaps.length
+    ? `Average time from referral to confirmed attendance: ${(gaps.reduce((a, b) => a + b, 0) / gaps.length).toFixed(1)} days (${gaps.length} referrals).`
+    : 'No confirmed attendances yet, so no average time to attendance.';
+
+  $('min-narrative').textContent = week.ai_narrative || '—';
+  loadMinistryRepeat(miners);
+}
+
+async function loadMinistryRepeat(miners) {
+  const el = $('min-repeat');
+  const key = miners.map((m) => `${m.phone}:${m.screening_count}`).join('|');
+  if (key === _ministryRepeatKey) return;
+  _ministryRepeatKey = key;
+  const candidates = miners.filter((m) => m.screening_count >= 2).slice(0, 12);
+  if (!candidates.length) {
+    el.innerHTML = '<p class="muted">No miner has been screened twice yet.</p>';
+    return;
+  }
+  let best = null;
+  for (const m of candidates) {
+    try {
+      let w = _minerHistoryCache.get(m.phone);
+      if (!w) { w = await fetchJSON(`/api/workers/${encodeURIComponent(m.phone)}`); _minerHistoryCache.set(m.phone, w); }
+      const hist = (w.screenings || []).slice().reverse().filter((s) => s.tier);
+      const rose = hist.some((s, i) => i > 0 && TIER_ORDINAL[s.tier] > TIER_ORDINAL[hist[i - 1].tier]);
+      if (hist.length >= 2 && (rose || !best)) best = { m, hist, rose };
+      if (rose) break;
+    } catch (_) { /* skip this miner */ }
+  }
+  if (!best) { el.innerHTML = '<p class="muted">No repeat screening available.</p>'; return; }
+  const steps = best.hist.slice(-3).map((s) =>
+    `<div class="min-repeat-step"><span class="tier-pill ${s.tier}">${s.tier}</span><br>${escapeHtml((s.created_at || '').slice(0, 10))}</div>`
+  ).join('<span class="min-repeat-arrow">→</span>');
+  const last = best.hist[best.hist.length - 1], prev = best.hist[best.hist.length - 2];
+  const caption = TIER_ORDINAL[last.tier] > TIER_ORDINAL[prev.tier]
+    ? `The level rose from ${prev.tier} to ${last.tier} and was picked up at the repeat screening.`
+    : `Screened ${best.hist.length} times. The level at the latest screening is ${last.tier}, compared with ${prev.tier} before.`;
+  el.innerHTML = `<div class="muted small">Miner at ${escapeHtml(best.m.site || 'a mine site')}</div><div class="min-repeat-line">${steps}</div><p class="min-repeat-caption">${caption}</p>`;
+}
+
+function setMinistryMode(on) {
+  document.body.classList.toggle('ministry-mode', on);
+  $('section-ministry').hidden = !on;
+  $('ministry-btn').textContent = on ? 'Full dashboard' : 'Ministry view';
+  const u = new URL(location.href);
+  on ? u.searchParams.set('view', 'ministry') : u.searchParams.delete('view');
+  history.replaceState(null, '', u);
+}
+$('ministry-btn').addEventListener('click', () => setMinistryMode(!document.body.classList.contains('ministry-mode')));
+if (new URLSearchParams(location.search).get('view') === 'ministry') setMinistryMode(true);
+
+
+// ── CHART HELPERS + ANALYSIS SECTION (Dec 2026) ───────────────
+const _charts = {};
+function drawChart(key, config) {
+  const canvas = $(`${key}-canvas`) || $(`${key}-chart-canvas`);
+  if (!canvas) return;
+  if (_charts[key]) _charts[key].destroy();
+  _charts[key] = new Chart(canvas, config);
+}
+
+function drawFunnel(key, screened, referred, reminded, confirmed) {
+  drawChart(key, {
+    type: 'bar',
+    data: {
+      labels: ['Screened', 'Referred', 'Reminded', 'Confirmed'],
+      datasets: [{ data: [screened, referred, reminded, confirmed], backgroundColor: ['#BFD3FB', '#7FA6F5', '#4C82EE', '#1D4ED8'], borderRadius: 8, maxBarThickness: 34 }],
+    },
+    options: {
+      indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { x: { ticks: { precision: 0 }, grid: { color: '#EEF2F8' } }, y: { grid: { display: false } } },
+    },
+  });
+}
+
+function parseDay(s) {
+  const t = parseApiTime(s);
+  return t == null ? null : new Date(t).toISOString().slice(0, 10);
+}
+
+function renderAnalysis(week, referrals, screenings) {
+  const confirmed = referrals.filter((r) => r.attended_at || ['attended', 'closed'].includes(r.status));
+  const reminded = referrals.filter((r) => r.reminder_stage > 0 || ['reminded', 'escalated'].includes(r.status) || confirmed.includes(r));
+  const rate = referrals.length ? Math.round((confirmed.length / referrals.length) * 100) : null;
+  $('hero-rate').textContent = rate == null ? '—' : `${rate}%`;
+  $('hero-text').textContent = rate == null
+    ? 'No referrals yet. Referral completion is the measure this system is judged on.'
+    : `${confirmed.length} of ${referrals.length} referrals have been confirmed by clinic staff entering the referral code. Completion of referrals is the measure SilicaGuard is judged on. Demonstration data only.`;
+
+  // 1. Screenings per day, last 14 days, stacked by channel
+  const days = [];
+  for (let i = 13; i >= 0; i--) days.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+  const byDay = (ch) => days.map((d) => (screenings || []).filter((s) => parseDay(s.created_at) === d && s.channel === ch).length);
+  drawChart('trend', {
+    type: 'bar',
+    data: {
+      labels: days.map((d) => d.slice(5)),
+      datasets: [
+        { label: 'App', data: byDay('APP'), backgroundColor: '#2563EB', borderRadius: 4 },
+        { label: 'USSD', data: byDay('USSD'), backgroundColor: '#5EEAD4', borderRadius: 4 },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { precision: 0 }, grid: { color: '#EEF2F8' } } },
+    },
+  });
+
+  // 2. Funnel
+  drawFunnel('funnel', week.total_screened, referrals.length, reminded.length, confirmed.length);
+
+  // 3. Risk mix by site (stacked, one bar per site)
+  const sites = [...new Set((screenings || []).map((s) => s.site || 'Unknown'))];
+  drawChart('sitetier', {
+    type: 'bar',
+    data: {
+      labels: sites,
+      datasets: TIER_ORDER.map((t) => ({
+        label: t, backgroundColor: TIER_COLOUR[t],
+        data: sites.map((site) => (screenings || []).filter((s) => (s.site || 'Unknown') === site && s.tier === t).length),
+      })),
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
+      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { precision: 0 }, grid: { color: '#EEF2F8' } } },
+    },
+  });
+
+  // 4. Referral status doughnut
+  const statuses = ['open', 'pre_alerted', 'reminded', 'escalated', 'attended', 'closed'];
+  const statusColour = ['#94A3B8', '#7FA6F5', '#4C82EE', '#DC2626', '#16A34A', '#0D9488'];
+  drawChart('refstatus', {
+    type: 'doughnut',
+    data: {
+      labels: statuses.map((s) => s.replace('_', '-')),
+      datasets: [{ data: statuses.map((s) => referrals.filter((r) => r.status === s).length), backgroundColor: statusColour, borderColor: '#fff', borderWidth: 2 }],
+    },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } } },
+  });
+
+  // 5. Channel split
+  const app = (screenings || []).filter((s) => s.channel === 'APP').length;
+  const ussd = (screenings || []).filter((s) => s.channel === 'USSD').length;
+  drawChart('channel', {
+    type: 'doughnut',
+    data: { labels: ['App', 'USSD'], datasets: [{ data: [app, ussd], backgroundColor: ['#2563EB', '#5EEAD4'], borderColor: '#fff', borderWidth: 2 }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } } },
+  });
 }

@@ -30,12 +30,28 @@ RED_FLAG_VALUES = {
 }
 
 
+def _field(answer, name: str):
+    """One field of an answer, whichever shape the caller holds.
+
+    The router holds `ScreeningAnswerIn`; `services/ussd_handler.py` holds
+    plain dictionaries from the session state. That difference is the
+    practical reason USSD kept its own copy of the red-flag set as
+    `_DANGEROUS_TRIGGERS` instead of calling this module — a second copy of
+    a safety rule, maintained by hand, because of a shape mismatch. Reading
+    both shapes here is what let item 1.9 delete it.
+    """
+    if isinstance(answer, dict):
+        return answer.get(name)
+    return getattr(answer, name, None)
+
+
 def triggered_red_flags(answers: List[ScreeningAnswerIn]) -> List[str]:
     """Question codes among these answers whose value is a hard RED trigger."""
     return [
-        answer.question_code
+        _field(answer, "question_code")
         for answer in answers
-        if answer.answer_value in RED_FLAG_VALUES.get(answer.question_code, set())
+        if _field(answer, "answer_value")
+        in RED_FLAG_VALUES.get(_field(answer, "question_code"), set())
     ]
 
 
