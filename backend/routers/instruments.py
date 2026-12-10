@@ -66,6 +66,15 @@ def _channel_questions(document: dict, channel: str) -> list[str]:
 @router.get("/instrument/active", response_model=InstrumentOut)
 def get_active_instrument(
     channel: str = Query("app", description="app or ussd"),
+    language: str | None = Query(
+        None,
+        description=(
+            "Inline the approved wording for this language ('en', 'sn', "
+            "'nd'). Omit it and the response carries message codes only, "
+            "which is what the rules engine needs. A code with no approved "
+            "text is listed in `wording_missing` rather than filled in."
+        ),
+    ),
     code: str | None = Query(
         None,
         description=(
@@ -116,6 +125,10 @@ def get_active_instrument(
     except InstrumentLoadError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
+    wording, missing = (None, None)
+    if language:
+        wording, missing = _wording_for(db, document, language)
+
     return InstrumentOut(
         code=document["code"],
         version=document["version"],
@@ -126,7 +139,54 @@ def get_active_instrument(
         channel=channel,
         channel_questions=_channel_questions(document, channel),
         instrument=document,
+        wording=wording,
+        wording_language=language if language else None,
+        wording_missing=missing,
     )
+
+
+def _wording_for(db: Session, document: dict, language: str) -> tuple[dict, list]:
+    """Approved text for every message code the instrument references.
+
+    **A code with no approved text is reported as missing, never filled in.**
+    Falling back to the code itself would put `PERSISTENT_COUGH` in front of
+    a worker, and falling back to English in a Shona field would be the
+    runtime translation §8.4 forbids. `content_store.render()` already
+    reports which language it served, so a fallback is detected here rather
+    than passed on silently.
+    """
+    from services import content_store
+
+    codes: list[str] = []
+    for block in document.get("blocks") or []:
+        if block.get("title_message_code"):
+            codes.append(block["title_message_code"])
+    for question in document.get("questions") or []:
+        if question.get("label_message_code"):
+            codes.append(question["label_message_code"])
+        for option in question.get("options") or []:
+            if option.get("label_message_code"):
+                codes.append(option["label_message_code"])
+        for band in question.get("bands") or []:
+            if band.get("label_message_code"):
+                codes.append(band["label_message_code"])
+
+    wording: dict[str, str] = {}
+    missing: list[str] = []
+    for code in dict.fromkeys(codes):
+        try:
+            rendered = content_store.render(db, code, language)
+        except Exception:                                     # noqa: BLE001
+            missing.append(code)
+            continue
+        if rendered.get("language") != language:
+            # Served in a different language than asked for. Reported as
+            # missing, because a Shona field holding English is exactly the
+            # thing §8.4 exists to prevent.
+            missing.append(code)
+            continue
+        wording[code] = rendered["text"]
+    return wording, missing
 
 
 @router.get("/instrument/versions", response_model=list[dict])

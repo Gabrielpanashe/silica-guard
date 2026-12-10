@@ -253,12 +253,36 @@ def _wait_for(url: str, seconds: int = 60) -> bool:
     return False
 
 
-def start_api(database_url: str = DATABASE_URL) -> subprocess.Popen:
+def lan_address() -> str | None:
+    """This laptop's address on the local network, for the phone.
+
+    Found by asking the OS which interface it would use to reach the outside
+    world, which is the one the phone is on. No packet is sent -- `connect()`
+    on a UDP socket only sets the destination.
+    """
+    import socket
+
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))
+            return probe.getsockname()[0]
+        finally:
+            probe.close()
+    except OSError:
+        return None
+
+
+def start_api(database_url: str = DATABASE_URL, host: str = "0.0.0.0") -> subprocess.Popen:
     env = demo_env(database_url)
-    print(f"api       : starting uvicorn on http://127.0.0.1:{API_PORT}")
+    # Bound to every interface, not just loopback, because the demonstration
+    # includes the app on a physical handset and a phone cannot reach
+    # 127.0.0.1 on somebody else's machine. The database stays on loopback
+    # (see start_database), so widening the API does not widen the data.
+    print(f"api       : starting uvicorn on http://{host}:{API_PORT}")
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "main:app",
-         "--host", "127.0.0.1", "--port", str(API_PORT)],
+         "--host", host, "--port", str(API_PORT)],
         cwd=BACKEND, env=env,
     )
     if not _wait_for(f"http://127.0.0.1:{API_PORT}/api/health"):
@@ -327,9 +351,12 @@ def main(argv: list[str] | None = None) -> int:
     api = start_api(database_url)
     dashboard = None if args.no_dashboard else start_dashboard()
 
+    lan = lan_address()
     print()
-    print("  demonstration environment up, all on loopback")
+    print("  demonstration environment up")
     print(f"    API            http://127.0.0.1:{API_PORT}")
+    if lan:
+        print(f"    API (phone)    http://{lan}:{API_PORT}")
     print(f"    API docs       http://127.0.0.1:{API_PORT}/docs")
     print(f"    dashboard      http://127.0.0.1:{DASHBOARD_PORT}/index.html")
     print(f"    simulator      open tools/demo/simulator.html in a browser")
@@ -346,6 +373,25 @@ def main(argv: list[str] | None = None) -> int:
     print()
     print("  next:  python scripts/seed_demo_local.py")
     print("  then:  python scripts/demo_preflight.py")
+    print()
+    if lan:
+        print()
+        print("  FOR THE PHONE")
+        print(f"    1. Put the phone on the same wifi as this laptop.")
+        print(f"    2. Point the app at  http://{lan}:{API_PORT}")
+        print( "    3. Windows Firewall will prompt the first time uvicorn")
+        print( "       binds a public interface. Allow it on PRIVATE networks")
+        print( "       only. If no prompt appeared and the phone cannot")
+        print( "       connect, run this once in an elevated PowerShell:")
+        print()
+        print( '       New-NetFirewallRule -DisplayName "SilicaGuard demo API" `')
+        print(f'         -Direction Inbound -LocalPort {API_PORT} -Protocol TCP `')
+        print( "         -Action Allow -Profile Private")
+        print()
+        print( "    4. Check from the phone's browser first: the health URL")
+        print(f"       http://{lan}:{API_PORT}/api/health should return JSON.")
+        print( "       If that fails it is the network or the firewall, not")
+        print( "       the app.")
     print()
     print("  Ctrl+C to stop the API. The container keeps its data; "
           "--stop removes it.")
