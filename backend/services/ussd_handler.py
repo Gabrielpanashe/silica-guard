@@ -7,6 +7,7 @@ from database import get_fresh_session
 from db_models import Miner, Screening, ScreeningAnswer
 from questions import SCREENING_QUESTIONS
 from services import notifications
+from services.prototype_classifier import classify
 from services.referrals import create_referral_and_notify
 from services.tier_messages import TIER_MESSAGES
 
@@ -16,16 +17,16 @@ from services.tier_messages import TIER_MESSAGES
 # if this ever needs to run for weeks without a restart.
 _sessions: Dict[str, dict] = {}
 
-# Doctor-approved fixed Shona/English result text. USSD uses its own
-# decision-tree logic and wording — no live AI call, no auto-translation.
-# Confidence is fixed at 0.75 to mark this as rule-based rather than
-# AI-derived.
-_DANGEROUS_TRIGGERS = {
-    ("BREATHLESSNESS", "severe"),
-    ("CHEST_PAIN", "severe"),
-    ("TB_HISTORY", "current"),
-    ("PRIOR_LUNG_DIAGNOSIS", "yes"),
-}
+# Fixed Shona/English result text, still draft and still unsigned
+# (`docs/CLINICAL.md`). No live model call and no auto-translation on this
+# path — the rule in CLAUDE.md, and it has always held here.
+#
+# The decision tree's own thresholds and its own copy of the red-flag set
+# are gone as of item 1.9: `services/prototype_classifier.py` is now the
+# single classifier for every prototype channel, so USSD, the online app
+# and the handset cannot drift apart again. The set that used to live here
+# as `_DANGEROUS_TRIGGERS` is `safety_overrides.RED_FLAG_VALUES`, which is
+# where it was already duplicated from.
 
 
 def _new_session() -> dict:
@@ -45,31 +46,21 @@ def _render_question(index: int) -> str:
 
 
 def _classify(answers: List[dict]) -> Tuple[str, str, str]:
-    """Four-tier split (GREEN/YELLOW/ORANGE/RED). The dangerous-trigger vs.
-    score>=12 branches map 1:1 onto the pre-v4.0 REFER_NOW logic, now split
-    into RED (a hard safety trigger fired) vs ORANGE (score alone crossed
-    the threshold, no trigger) rather than one merged bucket — see
-    services/referrals.py for the same RED/ORANGE urgency split. Message
-    text comes from services/tier_messages.py (shared with the AI-driven
-    /api/screen path, 7 August 2026); the ORANGE message in particular still
-    reads as urgent ("today") inherited from the old REFER_NOW copy and
-    should get an explicit Clinical Lead pass for its new 14-day-window
-    tier."""
-    total_score = sum(a["answer_score"] for a in answers)
-    is_dangerous = any(
-        (a["question_code"], a["answer_value"]) in _DANGEROUS_TRIGGERS
-        for a in answers
-    )
+    """Four-tier split (GREEN/YELLOW/ORANGE/RED), from the shared classifier.
 
-    if is_dangerous:
-        tier = "RED"
-    elif total_score >= 12:
-        tier = "ORANGE"
-    elif total_score >= 6:
-        tier = "YELLOW"
-    else:
-        tier = "GREEN"
+    This used to hold its own score thresholds and its own copy of the
+    red-flag set, which is how USSD and the handset came to disagree about
+    the same miner. The tier now comes from
+    `services/prototype_classifier.classify`, which every prototype channel
+    calls, so there is one rule and one place to correct it.
 
+    Message text still comes from `services/tier_messages.py`, which is
+    shared with `/api/screen`. The ORANGE message in particular still reads
+    as urgent ("today"), inherited from the old REFER_NOW copy, and wants an
+    explicit Clinical Lead pass for its 14-day-window tier — unchanged by
+    this and tracked in `docs/CLINICAL.md`.
+    """
+    tier = classify(answers)["tier"]
     shona, english = TIER_MESSAGES[tier]
     return tier, shona, english
 

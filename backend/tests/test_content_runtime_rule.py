@@ -53,6 +53,11 @@ PATIENT_FACING_SENDERS = (
     "services.content_store",
     "routers.ussd",
     "routers.content",
+    # Promoted out of the xfail below on 9 December 2026, when item 1.9
+    # took the model off this route. It returns `explanation_english` to
+    # the mobile result screen, which a worker reads, so it belongs in
+    # this list -- and now it can be in it.
+    "routers.screening",
 )
 
 #: Top-level names that belong to this codebase rather than to a dependency.
@@ -160,21 +165,32 @@ def test_no_patient_facing_sender_can_reach_a_language_model(graph, sender):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known defect, item 1.9. routers/screening.py returns Gemini's "
-        "explanation_english to the mobile application's result screen, which "
-        "a worker reads -- so model text is on a patient-facing surface today. "
-        "docs/IMPLEMENTATION_PLAN.md §7 removes it. strict=True means this "
-        "flips to a HARD FAILURE the moment 1.9 lands, which is the signal to "
-        "delete this marker and move routers.screening into "
-        "PATIENT_FACING_SENDERS above."
-    ),
-)
 def test_the_screening_route_is_free_of_model_text(graph):
+    """**This was an `xfail(strict=True)` until 9 December 2026**, marking a
+    known defect: `routers/screening.py` returned Gemini's
+    `explanation_english` to the mobile result screen, which a worker reads,
+    so model-generated free text was on a patient-facing surface in breach
+    of §8.4.
+
+    `strict=True` meant it would become a hard failure the moment the defect
+    was fixed rather than quietly passing, and that is exactly what happened
+    when item 1.9 replaced the model call with
+    `services/prototype_classifier.classify`. The marker is gone and
+    `routers.screening` is in `PATIENT_FACING_SENDERS` above, so the
+    assertion is now enforced for every sender rather than tracked as an
+    exception.
+
+    Worth keeping the separate test: it names the specific route and the
+    specific field, so a regression reads as "the screening route reached a
+    model again" rather than as one failure among eleven parametrised ones.
+    """
     edges, callers = graph
-    assert not (_reachable(edges, "routers.screening") & callers)
+    reached = _reachable(edges, "routers.screening") & callers
+    assert not reached, (
+        f"routers.screening can reach {sorted(reached)} again. The tier and "
+        "the explanation on this route are produced by fixed rules; a model "
+        "client on this import path means that has been undone."
+    )
 
 
 # ----------------------------------- the store cannot be a translation layer

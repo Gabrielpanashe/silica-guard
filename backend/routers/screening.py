@@ -10,8 +10,8 @@ from db_models import Miner, OutreachVisit, Screening, ScreeningAnswer
 from models import DeteriorationResult, ScreeningCreate, ScreeningResult
 from services import identity, notifications, v1_compat
 from services.advice_engine import personalised_advice_line
-from services.ai_risk_engine import assess_risk
 from services.deterioration import compare_to_previous, escalate_tier_if_worsened
+from services.prototype_classifier import classify
 from services.explanation_shona import personalised_explanation_shona
 from services.outreach import match_active_visit
 from services.referrals import create_referral_and_notify
@@ -235,34 +235,26 @@ def screen_miner(
         )
     db.commit()
 
-    try:
-        result = assess_risk(payload.answers)
-    except Exception:
-        # 23 August 2026 — this used to leave the just-committed screening
-        # + answers permanently orphaned (tier stays NULL forever, nothing
-        # ever completes it), on the assumption that "a retry" would
-        # somehow finish this same row. No such mechanism exists: a mobile
-        # retry (services/offlineQueue.js, on every HomeScreen focus) calls
-        # POST /api/screen fresh, creating a BRAND NEW screening every
-        # single attempt. During a real Gemini flakiness window this
-        # produced double-digit duplicate rows per miner (confirmed live:
-        # one miner accumulated 18), each inflating screened_today/the
-        # dashboard's Activity Log/Miners screening_count, and kept the
-        # mobile app's offline-sync banner (and SyncPill, fixed the same
-        # day) permanently "pending" since the client never received a
-        # success response to clear it. A null-tier row has no audit value
-        # anyway (no AI output ever landed) — cleanly undoing the persist
-        # step here means a retry starts from a blank slate and produces
-        # exactly one real row once the AI actually succeeds, matching
-        # what "sync cleanly" is supposed to mean.
-        db.query(ScreeningAnswer).filter(ScreeningAnswer.screening_id == screening.id).delete()
-        if outreach_visit_id is not None:
-            visit = db.get(OutreachVisit, outreach_visit_id)
-            if visit is not None and visit.screened_count:
-                visit.screened_count -= 1
-        db.delete(screening)
-        db.commit()
-        raise HTTPException(status_code=502, detail="AI risk engine unavailable, please retry")
+    # The tier comes from the shared deterministic classifier, not from a
+    # model (item 1.9, §7 step 3). Every prototype channel — this route, the
+    # USSD handler and the handset offline — now calls the same rule, so the
+    # same answers cannot produce Level 3 on one channel and Level 2 on
+    # another, which they could until this change.
+    #
+    # The `try`/`except` that used to wrap this is gone with the model call,
+    # and so is the block inside it that **deleted the screening and its
+    # answers** when Gemini failed. That delete existed for a real reason —
+    # on 23 August 2026 a Gemini flakiness window left eighteen duplicate
+    # rows for one miner, because every mobile retry posted a fresh
+    # screening and an orphaned null-tier row had no audit value. But
+    # §10.3's rule is that a completed screening is never discarded, and
+    # the correct fix was to remove the thing that could fail rather than to
+    # delete the record when it did. Nothing here can now fail: `classify`
+    # touches no network and no database. The duplicate-row problem itself
+    # is solved properly on the v2 route by `client_session_uuid`
+    # idempotency, which returns the first session's stored result instead
+    # of re-classifying.
+    result = classify(payload.answers)
 
     # Longitudinal Deterioration Detection: escalate one tier on any
     # adverse trajectory, before the hard safety override gets the final
