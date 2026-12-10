@@ -1,5 +1,29 @@
-# Verbatim from SILICAGUARD.md Section 8 — the doctor-approved 10 screening
-# questions. Never edit the Shona/English text here without the doctor's sign-off.
+# THE PROTOTYPE QUESTION SET. NOT APPROVED, AND SUPERSEDED.
+#
+# This header used to read "Verbatim from SILICAGUARD.md Section 8 — the
+# doctor-approved 10 screening questions." Both halves were wrong:
+#
+#   * `SILICAGUARD.md` was retired on 18 September 2026 (commit 950e40c), so
+#     the cited source is a deleted file.
+#   * "doctor-approved" overstates it. `docs/CLINICAL.md` records this set as
+#     **"Draft, never signed off — Built July 2026 for the Healthathon. No
+#     citations"**, and lists ten outstanding corrections against it.
+#
+# A code comment claiming clinical approval that does not exist is the most
+# dangerous kind of stale comment: it is exactly what a reader checks when
+# they want to know whether they may rely on these values, and it answered
+# yes.
+#
+# WHAT IS AUTHORITATIVE NOW. `clinical/instruments/SILICA-ASM-v1.yaml` is the
+# approved, versioned instrument, and `SILICA-ASM-v1.1` is in clinical review.
+# This file is the hardcoded set the v1 routes still screen against until the
+# adapter moves them onto the versioned instrument (item 1.11), and it is
+# deleted at that point rather than corrected.
+#
+# So: do not add a question here, do not change a score here, and do not
+# change the Shona or English wording here. Clinical changes go into a new
+# instrument version, where they carry a citation and an approver.
+# `docs/CLINICAL.md` is the record of what is signed and what is not.
 
 SCREENING_QUESTIONS = [
     {
