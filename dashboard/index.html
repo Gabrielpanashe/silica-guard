@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SilicaGuard — Intelligence Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <!-- 22-23 August 2026: real charts + a facility map, kept zero-build-step.
        Documented target stack is React+Vite+Recharts+Leaflet; a full
@@ -54,6 +56,7 @@
           <span id="last-updated" class="muted small"></span>
         </div>
         <div class="topbar-buttons">
+          <button id="ministry-btn" class="btn-ghost">Ministry view</button>
           <a href="lookup.html" target="_blank" rel="noopener" class="btn-ghost">Referral Lookup ↗</a>
           <button id="refresh-btn" class="btn-ghost">↻ Refresh</button>
           <button id="logout-btn" class="btn-ghost btn-signout">Sign out</button>
@@ -63,6 +66,7 @@
 
     <nav class="sectionnav">
       <a href="#section-overview">Overview</a>
+      <a href="#section-analysis">Analysis</a>
       <a href="#section-miners">Miners</a>
       <a href="#section-screenings">Activity</a>
       <a href="#section-referrals">Referrals</a>
@@ -77,6 +81,50 @@
     <div id="error-banner" class="error-banner" hidden></div>
 
     <main class="content">
+
+      <!-- ═══ Ministry view (Dec 2026) — read-only summary for the MoHCC presentation ═══ -->
+      <section id="section-ministry" hidden>
+        <div class="ministry-head">
+          <h2 class="ministry-title">SilicaGuard &mdash; Ministry view</h2>
+          <p class="ministry-note">Demonstration data only. No real patient has been screened and no consent has been taken. The system screens and refers; it does not diagnose.</p>
+        </div>
+
+        <div class="statrow" id="min-tiles">
+          <div class="stat"><div class="stat-value" id="min-screened">—</div><div class="stat-label">Miners screened</div></div>
+          <div class="stat"><div class="stat-value" id="min-referred">—</div><div class="stat-label">Referred</div></div>
+          <div class="stat"><div class="stat-value" id="min-confirmed">—</div><div class="stat-label">Confirmed at a clinic</div></div>
+          <div class="stat"><div class="stat-value" id="min-rate">—</div><div class="stat-label">Completion rate</div></div>
+        </div>
+
+        <section class="card">
+          <h2 class="card-h">Referral completion against the published baseline</h2>
+          <p class="card-sub">The grey bar is 73%: the share of miners needing follow-up who completed it, from a published report (Kunda Nqob&rsquo;iTB). It is a baseline from elsewhere, not a SilicaGuard result.</p>
+          <div class="chart-box" style="height:120px"><canvas id="min-gauge-canvas"></canvas></div>
+          <p class="muted small" id="min-gauge-caption"></p>
+        </section>
+
+        <section class="card">
+          <h2 class="card-h">The referral funnel</h2>
+          <p class="card-sub">Screened, referred, reminded, confirmed at the clinic. A referral counts as confirmed only when clinic staff enter its code.</p>
+          <div class="chart-box"><canvas id="min-funnel-canvas"></canvas></div>
+          <p class="muted small" id="min-days"></p>
+        </section>
+
+        <section class="card">
+          <h2 class="card-h">Compared with last screening</h2>
+          <p class="card-sub">One miner, screened more than once. Name and phone are withheld on this view.</p>
+          <div id="min-repeat" class="min-repeat"><p class="muted">Loading…</p></div>
+        </section>
+
+        <section class="card narrative-card">
+          <div class="narrative-head">
+            <h2 class="card-h">Weekly summary</h2>
+            <span class="ai-pill">AI-written from the aggregate numbers</span>
+          </div>
+          <p class="card-sub">Plain sentences generated from the counts above. It never reaches a patient and never influences a risk tier.</p>
+          <p id="min-narrative" class="narrative-text">—</p>
+        </section>
+      </section>
 
       <div id="section-overview">
         <!-- Stat row -->
@@ -134,11 +182,49 @@
         <section class="card narrative-card">
           <div class="narrative-head">
             <h2 class="card-h">Population Health Intelligence</h2>
-            <span class="ai-pill">AI-generated · Gemini 2.5 Flash</span>
+            <span class="ai-pill">AI-written summary</span>
           </div>
           <p class="card-sub">Plain-language weekly narrative — the only free-form AI text in this system, generated fresh from the live numbers above, never shown to a patient</p>
           <p id="narrative-text" class="narrative-text">—</p>
         </section>
+      </div>
+
+
+      <!-- Analysis: charts built from data the dashboard already loads -->
+      <div id="section-analysis">
+        <div class="hero-card">
+          <div><div class="hero-big" id="hero-rate">—</div><div class="hero-label">Referrals confirmed at a clinic</div></div>
+          <div class="hero-text" id="hero-text">—</div>
+        </div>
+        <div class="grid-2">
+          <section class="card">
+            <h2 class="card-h">Screenings over time</h2>
+            <p class="card-sub">Last 14 days, split by channel</p>
+            <div class="chart-box tall"><canvas id="trend-chart-canvas"></canvas></div>
+          </section>
+          <section class="card">
+            <h2 class="card-h">Referral funnel</h2>
+            <p class="card-sub">From screening to a confirmed clinic visit</p>
+            <div class="chart-box tall"><canvas id="funnel-chart-canvas"></canvas></div>
+          </section>
+        </div>
+        <div class="grid-3">
+          <section class="card">
+            <h2 class="card-h">Risk mix by site</h2>
+            <p class="card-sub">Latest 500 screenings</p>
+            <div class="chart-box tall"><canvas id="sitetier-chart-canvas"></canvas></div>
+          </section>
+          <section class="card">
+            <h2 class="card-h">Referral status</h2>
+            <p class="card-sub">Where every referral stands now</p>
+            <div class="chart-box tall"><canvas id="refstatus-chart-canvas"></canvas></div>
+          </section>
+          <section class="card">
+            <h2 class="card-h">Channel split</h2>
+            <p class="card-sub">App (health worker) vs USSD (self-screen)</p>
+            <div class="chart-box tall"><canvas id="channel-chart-canvas"></canvas></div>
+          </section>
+        </div>
       </div>
 
       <!-- Miners directory -->
