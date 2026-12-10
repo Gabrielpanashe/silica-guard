@@ -121,33 +121,69 @@ const QUESTIONS = [
 ];
 
 // ─────────────────────────────────────────────────────────────
-//  OFFLINE SCORING — fallback when backend is unavailable
-//  Mirrors backend/services/ai_risk_engine.py thresholds
+//  OFFLINE SCORING — the normal case, not a fallback
+//  Mirrors backend/services/prototype_classifier.py exactly.
 //  Returns GREEN / YELLOW / ORANGE / RED
+//  It said "Mirrors ai_risk_engine.py" and did not: that module asked a
+//  language model, so there were no thresholds there to mirror.
 // ─────────────────────────────────────────────────────────────
+// All four red flags, forcing Level 4. Must stay identical to
+// RED_FLAG_VALUES in backend/services/safety_overrides.py — asserted by
+// backend/tests/test_one_classifier.py, which reads this file and fails if
+// the two drift apart.
+export const RED_FLAGS = {
+  BREATHLESSNESS:        'severe',
+  CHEST_PAIN:            'severe',
+  TB_HISTORY:            'current',
+  PRIOR_LUNG_DIAGNOSIS:  'yes',
+};
+
+// Score bands. Must stay identical to the SCORE_* constants in
+// backend/services/prototype_classifier.py — same test.
+export const SCORE_RED    = 25;
+export const SCORE_ORANGE = 12;
+export const SCORE_YELLOW = 6;
+
 export const offlineScore = (answers) => {
   const total = answers.reduce((sum, a) => sum + a.answer_score, 0);
-  // Safety override: PRIOR_LUNG_DIAGNOSIS = yes → minimum ORANGE
-  const hasPriorDiagnosis = answers.find(
-    a => a.question_code === 'PRIOR_LUNG_DIAGNOSIS' && a.answer_value === 'yes'
-  );
-  // Safety override: TB ongoing → minimum ORANGE
-  const hasTBOngoing = answers.find(
-    a => a.question_code === 'TB_HISTORY' && a.answer_value === 'current'
+
+  // Every red flag, and every one of them reaches RED. This previously
+  // checked only PRIOR_LUNG_DIAGNOSIS and TB_HISTORY, and lifted them to
+  // ORANGE rather than RED — so a miner answering "getting dressed /
+  // resting" to BREATHLESSNESS, or "often / severe" to CHEST_PAIN, was
+  // shown a lower tier offline than the backend would have given him, and
+  // the comment above this block claimed "RED can never be missed" while
+  // the code below it missed two of the four ways to reach it.
+  const firedFlags = answers.filter(
+    a => RED_FLAGS[a.question_code] === a.answer_value
   );
 
   let tier;
-  if (total <= 8)  tier = 'GREEN';
-  else if (total <= 16) tier = 'YELLOW';
-  else if (total <= 24) tier = 'ORANGE';
-  else tier = 'RED';
+  if (total >= SCORE_RED)         tier = 'RED';
+  else if (total >= SCORE_ORANGE) tier = 'ORANGE';
+  else if (total >= SCORE_YELLOW) tier = 'YELLOW';
+  else                            tier = 'GREEN';
 
-  // Apply safety overrides — RED can never be missed
-  if (hasPriorDiagnosis || hasTBOngoing) {
-    if (tier === 'GREEN' || tier === 'YELLOW') tier = 'ORANGE';
-  }
+  // Raise only, never lower — the same direction as every other override
+  // in the system, and applied last so no earlier step can be the final
+  // word on a red flag.
+  if (firedFlags.length > 0) tier = 'RED';
 
-  return { tier, total, provisional: true };
+  return {
+    tier,
+    total,
+    // `provisional` says this tier was produced on the handset and has not
+    // been confirmed by the server, and it stays true for a reason that is
+    // narrower than it used to be. The score and the red flags now match
+    // the server exactly, so sync no longer *re-classifies* the way it did
+    // when the server asked a model. But the server additionally runs
+    // longitudinal deterioration against this worker's previous screening
+    // (backend/services/deterioration.py), which the handset cannot do
+    // offline because it does not hold the previous answers — so a synced
+    // tier can still come back one level **higher**. Never lower.
+    provisional: true,
+    redFlags: firedFlags.map(a => a.question_code),
+  };
 };
 
 export { QUESTIONS };

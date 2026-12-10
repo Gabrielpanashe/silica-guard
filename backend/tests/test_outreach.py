@@ -274,7 +274,7 @@ def test_outreach_visit_report_populated_once_generated(client):
     ).json()["id"]
 
     with patch(
-        "routers.screening.assess_risk",
+        "routers.screening.classify",
         return_value={
             "tier": "RED",
             "confidence": 0.9,

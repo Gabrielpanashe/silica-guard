@@ -83,7 +83,7 @@ Identifiers are stored twice, hashed for lookup and encrypted for use, because a
 
 **Planned, and named rather than half-done**: `backend/services/ussd_handler.py:77-84` still attaches or creates a miner by phone — the exact shortcut this rule forbids. Deleting it before the USSD route is on v2 would break the only self-screening channel there is, so it goes with item 1.9, with `identity.py` already in place for it to call. `GET /api/workers/{phone}` and the mobile application's `resolveMinerId()` keep the same assumption until the v1 adapter (1.11).
 
-**One flow is blocked, not forgotten.** The VHW application cannot yet confirm an identity at the next outreach: showing "is this the person?" needs the name, and `GET /api/v2/persons/{code}` requires a token, because public it would let anyone walk a six-character code space and harvest names and numbers. The application needs a device credential — item 1.13. Separately, any dashboard login can merge two people today, since there are only two flat accounts; a merge is a clinical safety event and belongs to one named role.
+**One flow is blocked, not forgotten.** The VHW application cannot yet confirm an identity at the next outreach: showing "is this the person?" needs the name, and `GET /api/v2/persons/{code}` requires a token, because public it would let anyone walk a six-character code space and harvest names and numbers. The application needs a device credential — item 1.13. **A merge now belongs to the administrator role alone**, built 2 November 2026 — `POST /api/v2/persons/merges`, `DELETE /api/v2/persons/merges/{id}` and the queued-match decision all require `person.merge`, and each writes an audit row naming the account that acted alongside the clinician who judged the two records to be one person. Until then any authenticated login could merge two people, and the gap was recorded here as a consequence of there being only two flat accounts; the accounts were not the reason. The identity *read* moved the same way: `GET /api/v2/persons/{code}` decrypts a name and a number and now requires `person.read`, which a national stakeholder, a researcher, a programme sponsor and a district coordinator do not hold.
 
 ### 3. The instrument and rules as versioned data
 
@@ -98,18 +98,21 @@ Every clinical constant is a deployment away from silently changing and none is 
 
 An approved version is immutable. Every result stores both versions, without exception. A consequence: once thresholds are data, both channels read the same rows and cannot drift.
 
-**Current code** — three copies of the instrument, three sets of thresholds:
+**Current code, as of 9 December 2026** — one classifier, one set of thresholds, one red-flag set. This table recorded three copies and three sets of thresholds until item 1.9's first half landed; what it recorded is kept in the right-hand column, because the divergence is the reason the decision exists.
 
-| Rule | Backend | USSD | Mobile |
-|---|---|---|---|
-| Questions and scores | `backend/questions.py` | same file | `mobile/src/screens/QuestionScreen.js:18-113` (duplicate) |
-| Tier thresholds | Gemini prompt text | `≥12` ORANGE, `≥6` YELLOW (`ussd_handler.py:47-75`) | `≤8 / ≤16 / ≤24` (`QuestionScreen.js:139-142`) |
-| Safety overrides | 4 rules → RED (`safety_overrides.py:25`) | 4 rules → RED | **2 rules → ORANGE minimum only** (`QuestionScreen.js:146-148`); severe breathlessness and chest pain trigger nothing |
-| Deterioration set | `deterioration.py:24` | not run | not run |
-| Urgency windows | `referrals.py:17` | — | — |
-| Cascade timings | `referral_cascade.py:36-37` | — | — |
+| Rule | All three prototype channels | Until 9 December 2026 |
+|---|---|---|
+| Questions and scores | `backend/questions.py`; the handset still holds a hand-synced duplicate | same, and the duplicate was last synced 5 August |
+| Tier thresholds | `prototype_classifier.py` — `≥25` RED, `≥12` ORANGE, `≥6` YELLOW | Gemini prompt text / `≥12`, `≥6` on USSD / `≤8`, `≤16`, `≤24` on the handset |
+| Safety overrides | 4 rules → RED, from `safety_overrides.RED_FLAG_VALUES`, on every channel | 4 → RED on the backend and USSD; **2 → ORANGE minimum only** on the handset, so severe breathlessness and severe chest pain triggered nothing offline |
+| Who assigns the base tier | fixed rules, every channel | **a language model** on the online app |
+| Deterioration set | `deterioration.py:24` | unchanged — still not run on USSD or the handset |
+| Urgency windows | `referrals.py:17` (v1), `instrument_intervals` (v2) | unchanged |
+| Cascade timings | `referral_cascade.py` (v1), `referral_cascade_v2.py` (v2) | unchanged |
 
-No `instrument_version` or `ruleset_version` column exists anywhere.
+**What this does and does not settle.** It makes "fixed rules decide every result" true of the prototype, which it was not before: the three deterministic channels now agree for every possible answer set, and a test asserts it over every combination of the four red-flag questions. It does **not** make the rules clinically approved — `docs/CLINICAL.md` still records the deployed ten questions as "Draft, never signed off", and the three questions the merge raises are listed in `prototype_classifier.py`'s docstring for the Clinical Lead. The thresholds are the **safe envelope** of the two deterministic rules that already shipped, chosen so that no answer set receives a lower tier than it did before; that is an engineering constraint, not a clinical judgement, and it is what made the unification possible without a sign-off.
+
+The v1 path still writes one tier as columns and has no `instrument_version` or `ruleset_version`; the v2 path records both. This change moves the v1 path off the model, not onto the versioned instrument — that is item 1.11's adapter, which needs instrument version one.
 
 ### 4. Language — no runtime machine translation
 
@@ -198,7 +201,9 @@ Three properties are what make it different from the v1 route, and each is teste
 
 **Planned — step 11's sending.** Two prerequisites are absent: no patient-facing string is approved yet (item 1.6b), and `notifications.worker_id` is `NOT NULL` against the v1 `miners` table, so a message to a `Person` cannot even be logged until that table is rebuilt (§12 item 15, the `drop_v1` migration). The outcome therefore reports which message codes *would* be sent and records that nothing was, with the reason — §10.3 requires a messaging failure to be recorded rather than lost, and "no approved text exists" is a recorded reason rather than a silent skip. There is deliberately **no fallback sentence**: a placeholder shipped "for now" is how unreviewed text reaches people.
 
-**Planned — the USSD channel.** `POST /api/ussd` still runs its own thresholds. Channel equivalence (§11.7) cannot be asserted until it calls this pipeline, which is item 1.9. The v1 `POST /api/screen` also still calls Gemini for its tier.
+**Built — channel equivalence, as a law rather than a claim.** `backend/tests/test_channel_equivalence.py` asserts the property over every answer the instrument offers rather than over hand-picked cases: for any fixed answer set, `classify()` is independent of the channel, through the engine and through the whole `POST /api/v2/screenings` pipeline. The channel changes which questions are *asked* — §13.1 lets the Clinical Lead define a shorter USSD subset as data — and nothing else. Two consequences are enforced rather than documented. **A channel with no defined subset is refused**, before the session row exists: `_applies_to_channel` would otherwise hand an unrecognised channel every unlimited question and none of the limited ones, a silently different instrument scored without complaint. And **a rule may not reference a question some channel does not ask**, checked by `scripts/validate_instrument.py` in CI, because `{"unknown": "Q"}` on such a question is true for every session on that channel and an `answer` test on one can never match there — opposite failures, both silent, and both invisible to the law above, which is why the guard is in the validator and not only in the suite.
+
+**Planned — the USSD channel reaching that pipeline.** `POST /api/ussd` still runs its own thresholds, so the equivalence above is a property of the v2 path and of the rules engine both channels will share, not yet of the live USSD route — item 1.9. The v1 `POST /api/screen` also still calls Gemini for its tier.
 
 Also built, from §10.4: **closing a referral captures the radiological or clinical outcome**, not merely attendance (`POST /api/v2/referrals/{code}/close`, a closed five-value vocabulary). Without it the pilot produces an operational result and no labelled dataset; with it every completed referral is a training example nobody else in the country holds.
 
