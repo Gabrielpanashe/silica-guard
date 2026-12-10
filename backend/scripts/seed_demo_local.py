@@ -371,40 +371,54 @@ def seed(db) -> dict:
 
 
 def wipe(db) -> None:
-    from db_models import (ConsentRecord, ConsentText, Person, Referral,
-                           ScreeningAnswer, ScreeningResult, ScreeningSession, Site)
+    """Clear everything the demonstration created. Local only.
 
-    codes = [f"DEMO{suffix}" for suffix, *_ in PEOPLE]
-    people = db.query(Person).filter(Person.participant_code.in_(codes)).all()
-    ids = [p.id for p in people]
-    if ids:
-        sessions = db.query(ScreeningSession).filter(ScreeningSession.person_id.in_(ids)).all()
-        session_ids = [s.id for s in sessions]
-        result_ids = [
-            r.id for r in db.query(ScreeningResult)
-            .filter(ScreeningResult.session_id.in_(session_ids)).all()
-        ] or [-1]
-        db.query(Referral).filter(Referral.result_id.in_(result_ids)).delete(synchronize_session=False)
-        db.query(ScreeningResult).filter(ScreeningResult.session_id.in_(session_ids or [-1])).delete(synchronize_session=False)
-        db.query(ScreeningAnswer).filter(ScreeningAnswer.session_id.in_(session_ids or [-1])).delete(synchronize_session=False)
-        db.query(ScreeningSession).filter(ScreeningSession.id.in_(session_ids or [-1])).delete(synchronize_session=False)
-        db.query(ConsentRecord).filter(ConsentRecord.person_id.in_(ids)).delete(synchronize_session=False)
-        db.query(Person).filter(Person.id.in_(ids)).delete(synchronize_session=False)
-    db.query(ConsentText).filter_by(code=CONSENT_CODE).delete(synchronize_session=False)
+    **Wholesale rather than by prefix**, and that is a correction. The first
+    version deleted only `DEMO`-prefixed people, which left two kinds of
+    orphan behind and failed on a foreign key both times: `contacts` rows the
+    USSD flow attaches to a caller, and consent records belonging to the
+    provisional people `identity.resolve()` creates for a caller with no card
+    -- who are not DEMO-prefixed, because the resolver names them.
 
-    # Fixture content goes too, identified by the marker rather than by a code
+    Chasing that with a longer prefix list would have been the wrong fix. This
+    database exists only to hold demonstration data: `--wipe` should mean
+    "start from empty", and the guard that makes it safe is
+    `refuse_unless_local`, not a naming convention.
+
+    Deleted child-first, because the v2 tables have real foreign keys -- which
+    is the point of them, and the reason this had to be got right rather than
+    forced.
+    """
+    from db_models import (ConsentRecord, ConsentText, Contact,
+                           PersonMatchQueue, Message, MessageText,
+                           NotificationAttempt, NotificationOutbox, Person,
+                           PersonMerge, Referral, ScreeningAnswer,
+                           ScreeningResult, ScreeningSession, Site)
+
+    for model in (
+        NotificationAttempt, NotificationOutbox,
+        Referral, ScreeningResult, ScreeningAnswer,
+        ConsentRecord, ScreeningSession,
+        Contact, PersonMerge, PersonMatchQueue,
+        Person, ConsentText, Site,
+    ):
+        try:
+            db.query(model).delete(synchronize_session=False)
+        except Exception:                                     # noqa: BLE001
+            db.rollback()
+            print(f"  (skipped {model.__tablename__}: table not present)")
+    db.commit()
+
+    # Fixture content last, identified by its marker rather than by a code
     # prefix, so a renamed code cannot leave an orphan behind.
-    from db_models import Message, MessageText
-
     fixture_ids = [
         m.id for m in db.query(Message)
         .filter(Message.approved_by == _demo_content.FIXTURE_MARKER).all()
     ] or [-1]
     db.query(MessageText).filter(MessageText.message_id.in_(fixture_ids)).delete(synchronize_session=False)
     db.query(Message).filter(Message.id.in_(fixture_ids)).delete(synchronize_session=False)
-    db.query(Site).filter(Site.name.in_(SITES)).delete(synchronize_session=False)
     db.commit()
-    print("wiped demonstration rows")
+    print("wiped every demonstration row")
 
 
 def main(argv: list[str] | None = None) -> int:

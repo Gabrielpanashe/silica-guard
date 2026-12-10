@@ -135,6 +135,19 @@ async def lifespan(app: FastAPI):
         # matters in production (a free Supabase project pauses after 7 days
         # idle) but harmless to also run locally against SQLite.
         scheduler.add_job(run_scheduled_keepalive, "interval", minutes=interval, id="db_keepalive")
+        # The notification outbox. A separate job on the same scheduler, at a
+        # tighter interval than the cascade: a referral alert that failed
+        # because a mine site had no signal should be retried in minutes, not
+        # at the next cascade tick. Safe to run twice and safe to restart --
+        # the lease in services/notification_outbox.py is what makes that
+        # true, not the scheduler being single-threaded.
+        from services.notification_outbox import run_scheduled as run_outbox
+
+        scheduler.add_job(
+            run_outbox, "interval",
+            seconds=int(os.getenv("OUTBOX_INTERVAL_SECONDS", "60")),
+            id="notification_outbox",
+        )
         scheduler.start()
         logger.info("Referral cascade + outreach + keep-alive schedulers started (every %s min)", interval)
 

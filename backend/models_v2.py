@@ -395,6 +395,11 @@ class ReferralOut2(BaseModel):
     outcome_recorded_at: Optional[str] = None
     outcome_recorded_by: Optional[str] = None
     contributing_reasons: Optional[Dict[str, object]] = None
+    #: What happened to the facility alert: queued, retrying, sent or failed,
+    #: with the attempt count and the last error. **None means nothing was
+    #: ever queued**, which is a different and visible state from queued and
+    #: failing -- a referral nobody tried to notify should not read as sent.
+    notification: Optional[Dict[str, object]] = None
 
 
 # ──────────────────────────────────────────── users, roles, audit (§16.3)
