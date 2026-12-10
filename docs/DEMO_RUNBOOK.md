@@ -75,7 +75,7 @@ never consumes the confirmation you perform in the room.
 — there is a fallback that needs nothing installed:
 
 ```
-python scriptsun_demo_local.py --sqlite
+python scripts\run_demo_local.py --sqlite
 ```
 
 It builds the schema the way the test suite does rather than by running the
