@@ -38,8 +38,12 @@ from services.rules_engine import Screening
 REPO = pathlib.Path(__file__).resolve().parents[2]
 JS_DIR = REPO / "shared" / "rules-engine-js"
 RUNNER = JS_DIR / "run_cases.js"
-INSTRUMENT = REPO / "clinical" / "proposed" / "SILICA-ASM-v1.1.yaml"
-PROFILES = pathlib.Path(__file__).resolve().parent / "fixtures" / "silica_asm_v1_1_profiles.yaml"
+#: v1.1 and its profiles moved into `clinical/instruments/` when it was
+#: approved on 11 December 2026. This file is the JavaScript/Python
+#: equivalence gate, so a stale path here does not weaken it -- it stops it
+#: collecting at all, which is how CI found this.
+INSTRUMENT = REPO / "clinical" / "instruments" / "SILICA-ASM-v1.1.yaml"
+PROFILES = REPO / "clinical" / "instruments" / "SILICA-ASM-v1.1.fixtures.yaml"
 
 NODE = shutil.which("node")
 

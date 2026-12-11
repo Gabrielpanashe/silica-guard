@@ -196,7 +196,7 @@ level rather than raising it. Worth a quieter marker.
   "last_error": "RuntimeError: [Errno 11001] getaddrinfo failed",
   "next_attempt_at": "...",
   "sent_at": null,
-  "recipient": "silicaguardzw@gmail.com"
+  "recipient": "<the one address DEMO_EMAIL_RECIPIENT names>"
 }
 ```
 

@@ -62,6 +62,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db_models import NotificationAttempt, NotificationOutbox
+from services import outbound_allowlist
 
 logger = logging.getLogger("silicaguard.outbox")
 
@@ -80,7 +81,31 @@ MAX_ATTEMPTS = len(BACKOFF_SECONDS) + 1
 LEASE_SECONDS = 120
 
 #: The only address a demonstration may email.
-DEMO_RECIPIENT = "silicaguardzw@gmail.com"
+#:
+#: Read from the environment rather than hard-coded, because on 11 December
+#: 2026 the monitored address changed on the morning of the demonstration and
+#: the replacement was somebody's personal mailbox. **This repository is
+#: public**, so writing a personal address into it would publish it into git
+#: history permanently and irreversibly -- a worse outcome than the one the
+#: change was for. The default stays the project address; the environment
+#: holds today's.
+#:
+#: `.env` is git-ignored and Render's variables are not in the repository, so
+#: setting it there changes where mail goes without publishing whose mailbox
+#: it is.
+DEFAULT_DEMO_RECIPIENT = "silicaguardzw@gmail.com"
+
+
+def demo_recipient() -> str:
+    """The single address a demonstration may email, lower-cased."""
+    return (os.getenv("DEMO_EMAIL_RECIPIENT", "").strip()
+            or DEFAULT_DEMO_RECIPIENT).lower()
+
+
+#: Kept as a module attribute for the callers and tests that read it, but it
+#: is now a snapshot of the environment at import. Anything deciding whether
+#: to send must call `demo_recipient()`, which re-reads it.
+DEMO_RECIPIENT = demo_recipient()
 
 STATUSES = ("queued", "sending", "sent", "failed_permanent")
 
@@ -227,12 +252,27 @@ def guarded_sender(sender: Callable[[str, str | None, str], bool] | None = None)
 
     def send(recipient: str, subject: str | None, body: str) -> bool:
         if os.getenv("OUTBOX_ALLOW_ANY_RECIPIENT", "false").lower() != "true":
-            if recipient.strip().lower() != DEMO_RECIPIENT:
+            # Re-read per send, not captured at import: the address is set by
+            # the environment and a process that started before it changed
+            # would otherwise keep sending to the old mailbox.
+            permitted = demo_recipient()
+            if recipient.strip().lower() != permitted:
                 raise RecipientRefused(
                     f"refusing to email {recipient!r}: a demonstration may "
-                    f"only send to {DEMO_RECIPIENT}. Set "
+                    f"only send to the one configured address. Set "
                     "OUTBOX_ALLOW_ANY_RECIPIENT=true to send to a real "
                     "facility address."
+                )
+            # The second gate, independent of the first: while
+            # OUTBOUND_ALLOWLIST is set, the address must also be on it. Two
+            # checks rather than one because they are configured separately
+            # and either being wrong should not open the path.
+            if not outbound_allowlist.is_allowed(recipient):
+                outbound_allowlist.refuse(recipient, "outbox facility email",
+                                          channel="email")
+                raise RecipientRefused(
+                    "refusing to email that address: it is not on "
+                    f"{outbound_allowlist.ENV_VAR}."
                 )
         return inner(recipient, subject, body)
 

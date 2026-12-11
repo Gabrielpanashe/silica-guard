@@ -54,7 +54,11 @@ from scripts import _demo_content                           # noqa: E402
 from scripts._demo_guard import refuse_unless_local        # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-V1_1 = REPO / "clinical" / "proposed" / "SILICA-ASM-v1.1.yaml"
+#: v1.1 moved from `clinical/proposed/` to `clinical/instruments/` when it was
+#: approved on 11 December 2026. Pointing at the old path left this script --
+#: the local fallback's own seeder -- unable to start, which is the worst
+#: moment to discover a path.
+V1_1 = REPO / "clinical" / "instruments" / "SILICA-ASM-v1.1.yaml"
 
 # `CORE` rather than `DEMO-CORE`, because that is the code the API contract
 # and the app both look up (`GET /api/v2/consents/texts/CORE`). What marks it

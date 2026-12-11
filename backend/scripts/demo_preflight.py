@@ -325,8 +325,16 @@ def step_outbox() -> None:
             total = db.scalar(select(func.count()).select_from(NotificationOutbox)) or 0
             check("alerts are queued for the seeded referrals", total > 0,
                   f"{total} rows")
-            check("  the recipient is the demonstration address only",
-                  outbox.DEMO_RECIPIENT == "silicaguardzw@gmail.com")
+            # Not "is it this literal address" -- the mailbox is set by the
+            # environment now. What matters is that exactly one address is
+            # permitted and the gate is on, so this checks the gate, not the
+            # value, and prints neither.
+            permitted = outbox.demo_recipient()
+            check("  exactly one email recipient is permitted",
+                  bool(permitted) and "@" in permitted,
+                  "gate on, address not printed")
+            check("  the open-to-anyone override is OFF",
+                  os.getenv("OUTBOX_ALLOW_ANY_RECIPIENT", "false").lower() != "true")
 
             # A full retry cycle on a scratch row, so the real ones are
             # untouched and still queued for the room.
@@ -334,7 +342,7 @@ def step_outbox() -> None:
             db.query(NotificationOutbox).filter_by(idempotency_key=probe_key).delete()
             db.commit()
             row = outbox.enqueue(
-                db, kind="preflight.probe", recipient=outbox.DEMO_RECIPIENT,
+                db, kind="preflight.probe", recipient=outbox.demo_recipient(),
                 body="preflight probe", idempotency_key=probe_key,
             )
 

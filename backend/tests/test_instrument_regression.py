@@ -50,6 +50,24 @@ def _load(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+#: `Path.with_suffix` cannot be used to derive a fixtures filename here, and
+#: that is not a style preference. A clinical version number contains a dot,
+#: so `SILICA-ASM-v1.1.yaml` has the suffix `.1`, and
+#: `.with_suffix("").with_suffix(".fixtures.yaml")` returns
+#: `SILICA-ASM-v1.fixtures.yaml` -- version ONE's fixtures.
+#:
+#: The consequence was not a crash. On 11 December 2026 it paired version 1.1
+#: with version 1's answer profiles and ignored
+#: `SILICA-ASM-v1.1.fixtures.yaml` altogether, so the gate regressed the wrong
+#: behaviour against the wrong rules and the newly approved version was not
+#: regressed at all. A gate that tests the wrong thing is worse than one that
+#: tests nothing, because it reports green.
+def _fixtures_for(instrument_path: Path) -> Path:
+    name = instrument_path.name
+    assert name.endswith(".yaml"), name
+    return instrument_path.with_name(name[: -len(".yaml")] + ".fixtures.yaml")
+
+
 def _pairs() -> list[tuple[Path, Path]]:
     """(instrument, fixtures) for every instrument that has fixtures.
 
@@ -58,7 +76,7 @@ def _pairs() -> list[tuple[Path, Path]]:
     one exists.
     """
     real = [
-        (path, path.with_suffix("").with_suffix(".fixtures.yaml"))
+        (path, _fixtures_for(path))
         for path in sorted(INSTRUMENTS.glob("*.yaml"))
         if not path.name.endswith(".fixtures.yaml")
     ]
@@ -99,7 +117,7 @@ def test_every_real_instrument_has_fixtures():
         path.name
         for path in sorted(INSTRUMENTS.glob("*.yaml"))
         if not path.name.endswith(".fixtures.yaml")
-        and not path.with_suffix("").with_suffix(".fixtures.yaml").exists()
+        and not _fixtures_for(path).exists()
     ]
     assert not missing, (
         f"instrument files with no fixtures: {missing}. Every approved version "
@@ -262,3 +280,35 @@ def test_at_least_one_profile_asserts_that_no_override_fires():
             f"{fixtures_path.name} has no profile asserting that NO safety rule "
             "fires. Without one, a rule that starts matching everything passes."
         )
+
+
+def test_a_dotted_version_number_finds_its_own_fixtures():
+    """The regression this gate could not catch about itself.
+
+    `SILICA-ASM-v1.1.yaml` must pair with `SILICA-ASM-v1.1.fixtures.yaml`,
+    not with version one's. Asserted on the helper directly so it holds even
+    while only one version is approved and a mispairing would be invisible.
+    """
+    for name, expected in (
+        ("SILICA-ASM-v1.yaml", "SILICA-ASM-v1.fixtures.yaml"),
+        ("SILICA-ASM-v1.1.yaml", "SILICA-ASM-v1.1.fixtures.yaml"),
+        ("SILICA-ASM-v2.10.yaml", "SILICA-ASM-v2.10.fixtures.yaml"),
+    ):
+        assert _fixtures_for(INSTRUMENTS / name).name == expected, name
+
+
+def test_every_approved_version_is_actually_regressed():
+    """Each instrument file appears once, against its own fixtures.
+
+    The mispairing left one approved version with no coverage while the suite
+    stayed green, so this is asserted rather than assumed."""
+    pairs = _pairs()
+    instruments = [i.name for i, _f in pairs]
+    fixtures = [f.name for _i, f in pairs]
+    assert len(instruments) == len(set(instruments)), instruments
+    assert len(fixtures) == len(set(fixtures)), (
+        f"two instruments share one fixtures file: {fixtures}"
+    )
+    for instrument_path, fixtures_path in pairs:
+        assert fixtures_path == _fixtures_for(instrument_path)
+        assert fixtures_path.exists(), fixtures_path.name
