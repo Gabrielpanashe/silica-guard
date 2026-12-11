@@ -1,6 +1,6 @@
 import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView, TextInput,
-  Linking, Alert, ActivityIndicator,
+  Linking, Alert, ActivityIndicator, Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useState } from 'react';
@@ -10,7 +10,10 @@ import { Feather } from '@expo/vector-icons';
 import { ui, fonts, spacing } from '../theme';
 import MineSitePicker from '../components/MineSitePicker';
 import { useOutreachSite } from '../context/OutreachSiteContext';
-import { checkHealth, DASHBOARD_URL } from '../services/api';
+import { checkHealth, DASHBOARD_URL, DEFAULT_BASE_URL } from '../services/api';
+import {
+  isV2Enabled, setV2Enabled, setServerUrl, currentServerUrl, isDefaultServer,
+} from '../services/connection';
 import { getPendingScreenings, getQuarantinedCount } from '../services/offlineQueue';
 import { getWorkerName, setWorkerName, WORKER_NAME_MAX } from '../services/settings';
 import appConfig from '../../app.json';
@@ -91,6 +94,19 @@ export default function SettingsScreen({ navigation }) {
     quarantined > 0 ? `${quarantined} could not be unlocked` : null,
   ].filter(Boolean).join(' · ');
 
+  // Server address and screening pipeline. Defaults: the production server
+  // and the original (v1) screening, so nothing changes unless this is used.
+  const [serverText, setServerText] = useState(isDefaultServer() ? '' : currentServerUrl());
+  const [serverSaved, setServerSaved] = useState(null);
+  const [v2, setV2] = useState(isV2Enabled());
+  const saveServer = async () => {
+    const url = await setServerUrl(serverText);
+    setServerText(url === DEFAULT_BASE_URL ? '' : url);
+    setServerSaved(`Using ${url}`);
+    setServerStatus(null);
+  };
+  const toggleV2 = (on) => { setV2(on); setV2Enabled(on); };
+
   const [checking, setChecking] = useState(false);
   const [serverStatus, setServerStatus] = useState(null);
 
@@ -163,6 +179,35 @@ export default function SettingsScreen({ navigation }) {
           />
         </Section>
 
+        <Section title="Server and pipeline">
+          <View style={s.field}>
+            <Text style={s.rowLabel}>Server address</Text>
+            <TextInput
+              style={s.input}
+              value={serverText}
+              onChangeText={(t) => { setServerText(t); setServerSaved(null); }}
+              placeholder="Empty = production. Demo: 192.168.1.5:8000"
+              placeholderTextColor={ui.tabInactive}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              accessibilityLabel="Server address"
+            />
+            <TouchableOpacity onPress={saveServer} accessibilityRole="button">
+              <Text style={s.link}>Save address</Text>
+            </TouchableOpacity>
+            <Text style={s.rowDetail}>{serverSaved || `Now: ${currentServerUrl()}`}</Text>
+          </View>
+          <Row
+            icon="git-branch"
+            label="Versioned instrument (v2)"
+            detail={v2
+              ? 'ON — consent, questions from the server, server scoring. Needs a server with approved consent text.'
+              : 'Off — the original screening flow.'}
+            trailing={<Switch value={v2} onValueChange={toggleV2} trackColor={{ true: ui.primary }} />}
+          />
+        </Section>
+
         <Section title="Sync and connection">
           <Row
             first
@@ -226,5 +271,6 @@ const s = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 10,
     fontFamily: fonts.medium, fontSize: 14, color: ui.ink,
   },
+  link: { fontFamily: fonts.semibold, fontSize: 14, color: ui.primary },
   version: { fontFamily: fonts.medium, fontSize: 12, color: ui.tabInactive, textAlign: 'center' },
 });

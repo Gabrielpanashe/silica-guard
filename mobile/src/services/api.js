@@ -4,7 +4,12 @@
 // ─────────────────────────────────────────────────────────────
 
 // ── CONFIG ────────────────────────────────────────────────────
-const BASE_URL = 'https://silicaguard-backend.onrender.com';
+export const DEFAULT_BASE_URL = 'https://silicaguard-backend.onrender.com';
+// Mutable so Settings can point the app at another server (e.g. the demo
+// laptop) without a rebuild. services/connection.js sets it at startup.
+let BASE_URL = DEFAULT_BASE_URL;
+export const getBaseUrl = () => BASE_URL;
+export const setBaseUrl = (url) => { BASE_URL = (url || DEFAULT_BASE_URL).replace(/\/+$/, ''); };
 
 // The Intelligence Dashboard (dashboard/) — a separate static web page, not
 // part of this app. Opened in the phone's own browser.

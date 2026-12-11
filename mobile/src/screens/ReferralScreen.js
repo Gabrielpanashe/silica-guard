@@ -47,9 +47,13 @@ export default function ReferralScreen({ navigation, route }) {
   // "SilicaGuard automatically pre-alerts..." banner text with an actual
   // confirmed-or-not status, closing a real gap: this screen previously
   // made zero network calls of its own.
-  const [emailStatus, setEmailStatus] = useState('sending'); // sending | sent | failed
+  // 'recorded' is the v2 case: the v2 pipeline records the referral and the
+  // server queues the hospital alert itself; this phone has no call that can
+  // confirm it was sent, so it says exactly that and nothing more.
+  const [emailStatus, setEmailStatus] = useState(result.v2 ? 'recorded' : 'sending'); // sending | sent | failed | recorded
 
   useEffect(() => {
+    if (result.v2) return undefined;
     let cancelled = false;
     notifyReferralEmail(miner.phone)
       .then((r) => { if (!cancelled) setEmailStatus(r.sent ? 'sent' : 'failed'); })
@@ -83,12 +87,13 @@ export default function ReferralScreen({ navigation, route }) {
             is a second, visible, on-demand confirmation. */}
         <View style={[s.alertBanner, { borderColor: config.colour, backgroundColor: config.background }]}>
           <Text style={s.alertIcon}>
-            {emailStatus === 'sending' ? '⏳' : emailStatus === 'sent' ? '📧' : '⚠️'}
+            {emailStatus === 'sending' ? '⏳' : emailStatus === 'sent' ? '📧' : emailStatus === 'recorded' ? '📋' : '⚠️'}
           </Text>
           <View style={s.alertText}>
             <Text style={[s.alertTitle, { color: config.colour }]}>
               {emailStatus === 'sending' ? 'Notifying hospital…'
                 : emailStatus === 'sent' ? 'Hospital Notified by Email'
+                : emailStatus === 'recorded' ? 'Referral Recorded'
                 : 'Email Notification Failed'}
             </Text>
             <Text style={s.alertSub}>
@@ -96,6 +101,8 @@ export default function ReferralScreen({ navigation, route }) {
                 ? 'Sending referral details to the hospital now…'
                 : emailStatus === 'sent'
                 ? `A referral alert email was just sent for ${miner.name}.`
+                : emailStatus === 'recorded'
+                ? 'The server queues the hospital alert and retries until it is sent. This phone cannot confirm delivery — the dashboard shows its status.'
                 : 'Could not confirm the email send — the hospital was still pre-alerted by SMS at screening time.'}
             </Text>
           </View>

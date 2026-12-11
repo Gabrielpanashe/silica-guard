@@ -15,6 +15,10 @@ import ReferralScreen from './src/screens/ReferralScreen';
 import WorklistScreen from './src/screens/WorklistScreen';
 import OutreachStatsScreen from './src/screens/OutreachStatsScreen';
 import SyncStatusScreen from './src/screens/SyncStatusScreen';
+import ConsentScreen from './src/screens/ConsentScreen';
+import QuestionV2Screen from './src/screens/QuestionV2Screen';
+import ResultV2Screen from './src/screens/ResultV2Screen';
+import { loadConnection } from './src/services/connection';
 import SettingsScreen from './src/screens/SettingsScreen';
 import { useFonts } from 'expo-font';
 import {
@@ -73,7 +77,10 @@ export default function App() {
   });
 
   useEffect(() => {
-    AsyncStorage.getItem(SEEN_LANDING_KEY)
+    // Server address and the v2 switch must be in place before any screen
+    // reads them, so they load first.
+    loadConnection()
+      .then(() => AsyncStorage.getItem(SEEN_LANDING_KEY))
       .then((seen) => setInitialRoute(seen === 'true' ? 'Home' : 'Landing'))
       .catch(() => setInitialRoute('Landing'));
   }, []);
@@ -95,6 +102,9 @@ export default function App() {
             <Stack.Screen name="Intake"   component={IntakeScreen} />
             <Stack.Screen name="Question" component={QuestionScreen} />
             <Stack.Screen name="Result"   component={ResultScreen} />
+            <Stack.Screen name="Consent"    component={ConsentScreen} />
+            <Stack.Screen name="QuestionV2" component={QuestionV2Screen} />
+            <Stack.Screen name="ResultV2"   component={ResultV2Screen} />
             <Stack.Screen name="Referral" component={ReferralScreen} />
             <Stack.Screen name="Worklist" component={WorklistScreen} />
             <Stack.Screen name="OutreachStats" component={OutreachStatsScreen} />
