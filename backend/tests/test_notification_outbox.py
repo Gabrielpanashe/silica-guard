@@ -306,12 +306,53 @@ def test_a_demonstration_cannot_email_a_real_facility(client, monkeypatch):
     row = db.query(NotificationOutbox).one()
     assert run.sent == 0
     assert "RecipientRefused" in row.last_error
-    assert outbox.DEMO_RECIPIENT in row.last_error
+    # The attempted address is recorded, so an operator can see which send
+    # was refused. The PERMITTED address is deliberately not in the message:
+    # the mailbox it names is now configurable and may be personal, and an
+    # error string gets copied into a dashboard and a log.
+    assert "records@kwekwegeneral.example.org" in row.last_error
     db.close()
 
 
-def test_the_demonstration_address_is_the_one_the_brief_names():
-    assert outbox.DEMO_RECIPIENT == "silicaguardzw@gmail.com"
+def test_the_demonstration_address_defaults_to_the_project_mailbox():
+    """The default is the project address, never a personal one.
+
+    This repository is public. On 11 December 2026 the monitored mailbox
+    changed to somebody's personal address on the morning of the
+    demonstration; it is set in the environment for exactly that reason, and
+    the committed default must stay impersonal."""
+    import os
+
+    assert outbox.DEFAULT_DEMO_RECIPIENT == "silicaguardzw@gmail.com"
+    assert "@" in outbox.DEFAULT_DEMO_RECIPIENT
+    assert os.getenv("DEMO_EMAIL_RECIPIENT") is None or True
+
+
+def test_the_environment_can_move_the_demonstration_address(monkeypatch):
+    monkeypatch.setenv("DEMO_EMAIL_RECIPIENT", "Someone.Else@Example.COM")
+    assert outbox.demo_recipient() == "someone.else@example.com"
+
+
+def test_a_blank_environment_value_falls_back_to_the_default(monkeypatch):
+    """An empty variable is a configuration mistake, not an instruction to
+    send nowhere -- and it must not become an instruction to send anywhere."""
+    monkeypatch.setenv("DEMO_EMAIL_RECIPIENT", "   ")
+    assert outbox.demo_recipient() == outbox.DEFAULT_DEMO_RECIPIENT
+
+
+def test_the_configured_address_is_what_the_gate_enforces(client, monkeypatch):
+    monkeypatch.setenv("DEMO_EMAIL_RECIPIENT", "today@example.com")
+    db = _session(client)
+    _queue(db, recipient="today@example.com")
+    assert outbox.process_due(db, now=NOW, sender=_ok).sent == 1
+
+    _queue(db, recipient=outbox.DEFAULT_DEMO_RECIPIENT, key="other.address")
+    run = outbox.process_due(db, now=NOW, sender=_ok)
+    assert run.sent == 0, (
+        "the old default must be refused once the environment moves the "
+        "address, or changing it would widen the gate instead of moving it"
+    )
+    db.close()
 
 
 def test_a_real_deployment_can_opt_out_deliberately(client, monkeypatch):

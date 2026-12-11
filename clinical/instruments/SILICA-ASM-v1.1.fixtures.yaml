@@ -18,7 +18,9 @@
 
 instrument: SILICA-ASM
 version: 2
-status: draft
+status: approved
+approved_by: "Gabriel Musemani, Clinical Lead. Method: signed clinical summary and verbal approval to Panashe M. Chandiwana, team lead, 10 December 2026; recorded by the team lead on that authority, not entered by Gabriel directly."
+approved_at: "2026-12-10"
 notes: >-
   The baseline profile is under a year of exposure, respirator always worn,
   and every symptom negative. Each profile changes only what it names, so a

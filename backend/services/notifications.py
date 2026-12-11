@@ -35,6 +35,7 @@ import os
 
 import httpx
 
+from services import outbound_allowlist
 from database import get_fresh_session
 from db_models import Notification
 
@@ -75,6 +76,15 @@ def _send_sms(to: str, message: str, reference: str = "unreferenced") -> bool:
     response-body one is the line that mattered most, because it is the one
     nobody would think to look for.
     """
+    # The allowlist, checked before the request is built rather than after.
+    # While OUTBOUND_ALLOWLIST is set, this is the only way an SMS leaves the
+    # process, so one check here covers every caller in this file -- results,
+    # pre-alerts, reminders, escalations, outreach announcements and Teach
+    # Mode. Unset, it allows everything and this is a no-op.
+    if not outbound_allowlist.is_allowed(to):
+        outbound_allowlist.refuse(to, reference, channel="sms")
+        return False
+
     headers = {
         "apiKey": os.getenv("AT_API_KEY"),
         "Content-Type": "application/x-www-form-urlencoded",

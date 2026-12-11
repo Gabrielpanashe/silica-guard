@@ -1,4 +1,4 @@
-"""SILICA-ASM v1.1 (draft): every level, every override, deterioration.
+"""SILICA-ASM v1.1: the transcription assertions for version two.
 
 Item 1.4's follow-up. Built to the Clinical Lead's specification of
 10 December 2026 and held as `clinical/proposed/SILICA-ASM-v1.1.yaml` with
@@ -15,9 +15,28 @@ untouched; `scripts/approve_instrument.py` moves both files under them, with
 the Clinical Lead's name attached, in one command.
 
 So the split is the same one that holds everywhere else in this repository:
-these are **transcription** assertions -- "the rules say what the
-specification said" -- and they become clinical assertions, with a name
-against them, at the moment of approval.
+**Approved on 11 December 2026** and moved to
+`clinical/instruments/SILICA-ASM-v1.1.yaml` by
+`scripts/approve_instrument.py`, which also placed the profiles beside it as
+`SILICA-ASM-v1.1.fixtures.yaml`. `instrument_store.read_active()` now selects
+it, because it is the highest approved version.
+
+**What moved out of this file.** The per-profile tier assertions are gone
+from here: `tests/test_instrument_regression.py` runs the same 27 profiles
+through the same cascade from the fixtures file, which is the gate that is
+supposed to own them. Keeping a second copy would mean two places to update
+and one of them going stale. `test_every_approved_version_is_actually_
+regressed` in that file asserts the coverage really did transfer rather than
+quietly disappear -- which matters, because a mispairing bug in that harness
+had been silently regressing version one's profiles twice and version 1.1's
+not at all.
+
+**What stays here.** The transcription assertions that are specific to this
+version and that a generic harness cannot express: the four restorations to
+Level 4, the 48-hour and 14-day windows, exactly six tracked answers, no tier
+rule reading a score, deterioration raising by exactly one level and never
+lowering, every citation still marked as pending clinical confirmation, and
+no patient-facing wording in the instrument.
 """
 
 import pathlib
@@ -28,11 +47,9 @@ import yaml
 from services import instrument_store, rules_engine
 from services.rules_engine import IncompleteScreeningError, Screening
 
-INSTRUMENT = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "clinical" / "proposed" / "SILICA-ASM-v1.1.yaml"
-)
-PROFILES = pathlib.Path(__file__).resolve().parent / "fixtures" / "silica_asm_v1_1_profiles.yaml"
+CLINICAL = pathlib.Path(__file__).resolve().parents[2] / "clinical" / "instruments"
+INSTRUMENT = CLINICAL / "SILICA-ASM-v1.1.yaml"
+PROFILES = CLINICAL / "SILICA-ASM-v1.1.fixtures.yaml"
 
 LEVEL = {"GREEN": 1, "YELLOW": 2, "ORANGE": 3, "RED": 4}
 
@@ -65,10 +82,19 @@ def _classify(doc: dict, profile: dict):
 
 # ---------------------------------------------------- it classifies nobody yet
 
-def test_it_is_a_draft_and_unsigned(doc):
-    assert doc["status"] == "draft"
-    assert not doc.get("approved_by")
-    assert not doc.get("approved_at")
+def test_it_is_approved_and_the_approval_says_how_it_was_obtained(doc):
+    """Approved 11 December 2026. The provenance is asserted, not just the
+    status: the Clinical Lead approved this by signed summary and verbally to
+    the team lead, who recorded it, and `approved_by` has to say so. A bare
+    name here would be a claim nobody could check."""
+    assert doc["status"] == "approved"
+    approver = doc.get("approved_by") or ""
+    assert "Gabriel Musemani" in approver
+    assert "not entered by Gabriel directly" in approver, (
+        "the approval record must state that the Clinical Lead did not enter "
+        "it himself, because he did not"
+    )
+    assert doc.get("approved_at")
 
 
 def test_it_is_a_new_version_rather_than_an_edit_to_v1(doc):
@@ -77,39 +103,47 @@ def test_it_is_a_new_version_rather_than_an_edit_to_v1(doc):
     -- not a rewrite of the file that is live."""
     assert doc["version"] == 2
     assert doc["supersedes"] == 1
-    live = _load(INSTRUMENT.parents[1] / "instruments" / "SILICA-ASM-v1.yaml")
+    live = _load(CLINICAL / "SILICA-ASM-v1.yaml")
     assert live["version"] == 1 and live["status"] == "approved"
 
 
-def test_a_draft_is_not_selectable(client):
-    """The real selector, run. v1 stays live while v1.1 is a draft."""
+def test_version_two_is_what_the_selector_now_serves(client):
+    """The real selector, run. With both versions approved, the highest wins
+    -- which is what makes v1.1 live and is the only thing that does."""
     import database
 
     db = next(client.app.dependency_overrides[database.get_db]())
     try:
-        # Both versions in one database, which is the state after approval
-        # day: v1 approved and live, v1.1 a draft awaiting sign-off.
-        live = _load(INSTRUMENT.parents[1] / "instruments" / "SILICA-ASM-v1.yaml")
+        # Both versions in one database, which is production's state after
+        # migration 0013.
+        live = _load(CLINICAL / "SILICA-ASM-v1.yaml")
         instrument_store.load(db, live)
         instrument_store.load(db, _load(INSTRUMENT))
         db.commit()
 
         active = instrument_store.read_active(db, "SILICA-ASM")
-        assert active["version"] == 1, (
-            "a draft became selectable; read_active must serve the approved "
-            "version only"
+        assert active["version"] == 2, (
+            "v1.1 is approved and is the higher version, so it must be the "
+            "one a screening is stamped with"
         )
+        assert active["status"] == "approved"
     finally:
         db.close()
 
 
-def test_it_is_outside_the_gated_directory(doc):
-    """Deliberate: the four gates on `clinical/instruments/` are not relaxed
-    for a draft. A test rather than a comment, because moving this file in
-    without approving it would silently defeat them."""
-    assert INSTRUMENT.parent.name == "proposed"
-    assert not (INSTRUMENT.parents[1] / "instruments" / "SILICA-ASM-v1.1.yaml").exists()
-    assert not PROFILES.name.endswith(".fixtures.yaml")
+def test_it_is_inside_the_gated_directory_with_its_fixtures_beside_it():
+    """The four gates on `clinical/instruments/` now apply to it in full, and
+    its fixtures sit beside it under the name the regression harness derives
+    -- not version one's, which is the bug that made this assertion worth
+    writing down."""
+    assert INSTRUMENT.parent.name == "instruments"
+    assert INSTRUMENT.exists()
+    assert PROFILES.exists()
+    assert PROFILES.name == "SILICA-ASM-v1.1.fixtures.yaml"
+    assert not (CLINICAL.parent / "proposed" / "SILICA-ASM-v1.1.yaml").exists(), (
+        "the draft must not linger in clinical/proposed/ after approval, or "
+        "two files claim to be version two"
+    )
 
 
 # ------------------------------------------------------- the whole profile set
@@ -117,7 +151,7 @@ def test_it_is_outside_the_gated_directory(doc):
 def test_the_profiles_name_this_instrument(profiles, doc):
     assert profiles["instrument"] == doc["code"]
     assert profiles["version"] == doc["version"]
-    assert profiles["status"] == doc["status"], (
+    assert profiles["status"] == doc["status"] == "approved", (
         "the profiles and the instrument must carry the same status, so they "
         "are approved together or not at all"
     )
@@ -132,61 +166,10 @@ def test_there_are_enough_profiles_to_be_a_regression(profiles):
         assert any(miner in n for n in names), f"{miner} has no profile"
 
 
-def _ids(profiles):
-    return [p["name"] for p in profiles["profiles"]]
-
-
-def _profile_cases() -> list:
-    """Read the profiles at collection time so the parametrisation is exact.
-
-    This used to be `range(40)` with a skip for indices past the end, which
-    produced thirteen skips in every run. A suite with unexplained skips
-    invites exactly the wrong question, and "padding" is a poor answer --
-    especially in a file whose job is to pin clinical behaviour.
-    """
-    document = _load(PROFILES)
-    return [(i, p["name"]) for i, p in enumerate(document["profiles"])]
-
-
-@pytest.mark.parametrize(
-    "index", [i for i, _ in _profile_cases()],
-    ids=[name for _, name in _profile_cases()],
-)
-def test_profile(index, doc, profiles):
-    """Every profile, one test each, so a failure names the answer set."""
-    cases = profiles["profiles"]
-    profile = cases[index]
-    expect = profile["expect"]
-
-    if expect.get("incomplete"):
-        with pytest.raises(IncompleteScreeningError):
-            _classify(doc, profile)
-        return
-
-    results = _classify(doc, profile)
-    by_condition = {r.condition: r for r in results}
-
-    if "primary_tier" in expect:
-        assert max(by_condition.values(), key=lambda r: LEVEL[r.tier]).tier == \
-            expect["primary_tier"], f"{profile['name']}: primary tier"
-    for condition, tier in (expect.get("tiers") or {}).items():
-        assert by_condition[condition].tier == tier, f"{profile['name']}: {condition}"
-    for condition, tier in (expect.get("scored_tiers") or {}).items():
-        assert by_condition[condition].scored_tier == tier, \
-            f"{profile['name']}: {condition} scored tier"
-    if "overrides" in expect:
-        for result in by_condition.values():
-            fired = sorted(result.override_rule_codes or ())
-            if expect["overrides"]:
-                assert set(expect["overrides"]).issubset(set(fired)), \
-                    f"{profile['name']}: expected {expect['overrides']}, fired {fired}"
-            else:
-                assert fired == [], f"{profile['name']}: unexpected override {fired}"
-    if "deterioration_changed" in expect:
-        for result in by_condition.values():
-            changed = bool(result.deterioration and result.deterioration.changed)
-            assert changed == expect["deterioration_changed"], \
-                f"{profile['name']}: deterioration"
+# The per-profile tier assertions used to live here. They are now in
+# tests/test_instrument_regression.py, which reads the same profiles from
+# SILICA-ASM-v1.1.fixtures.yaml and runs them through the same cascade. One
+# copy, in the gate that owns it.
 
 
 # ------------------------------- the four restorations, checked against v1

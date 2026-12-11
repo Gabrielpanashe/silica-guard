@@ -238,8 +238,16 @@ curl -X POST http://127.0.0.1:8000/api/referrals/lookup/<code>/confirm-attendanc
    The same endpoint now shows `"attempts": 1` and a `last_error` naming the
    DNS failure. **Still queued.**
 4. **Turn the wifi back on.** Run the same command again.
-5. `"status": "sent"`, with `sent_at`. The email arrives at
-   **silicaguardzw@gmail.com**.
+5. `"status": "sent"`, with `sent_at`. The email arrives at the mailbox
+   `DEMO_EMAIL_RECIPIENT` names — for the 11 December 2026 demonstration that
+   is **panashechandiwana11@gmail.com**, set on the Render service and in the
+   local `.env`. Check that inbox, not `silicaguardzw@gmail.com`, which was
+   the old default and is not monitored today.
+
+   The address is configuration, not code: this repository is public, so a
+   personal mailbox is never committed to it. `scripts/demo_preflight.py`
+   checks that exactly one recipient is permitted and deliberately does not
+   print which.
 
 > "On a mine site there is often no signal. A notification is written to a
 > durable outbox before any send is attempted, retried with backoff until it

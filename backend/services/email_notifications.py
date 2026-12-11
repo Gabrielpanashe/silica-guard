@@ -34,6 +34,7 @@ from typing import List, Optional
 
 import httpx
 
+from services import outbound_allowlist
 from services.notifications import _log_notification
 
 logger = logging.getLogger("silicaguard.email")
@@ -76,6 +77,18 @@ def send_referral_alert_email(
         "— SilicaGuard Smart Referral Router (demo — standing in for a "
         "real hospital inbox integration)"
     )
+
+    # The allowlist, before the request is built. `recipient` comes from
+    # EMAIL_TO, so in normal operation it is one fixed address -- but during
+    # the 11 December 2026 demonstration on production it is the allowlist
+    # that guarantees it, rather than a convention somebody could change with
+    # an environment variable. Refusal is recorded as `skipped`, not `failed`:
+    # nothing went wrong with the transport.
+    if recipient and not outbound_allowlist.is_allowed(recipient):
+        outbound_allowlist.refuse(recipient, f"worker={worker_id} template=referral_email",
+                                  channel="email")
+        _log_notification(worker_id, "referral_email", body, "skipped", channel="email")
+        return False
 
     if not api_key or not recipient:
         logger.warning(

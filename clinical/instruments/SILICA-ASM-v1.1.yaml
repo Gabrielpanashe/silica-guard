@@ -47,7 +47,9 @@
 
 code: SILICA-ASM
 version: 2
-status: draft
+status: approved
+approved_by: "Gabriel Musemani, Clinical Lead. Method: signed clinical summary and verbal approval to Panashe M. Chandiwana, team lead, 10 December 2026; recorded by the team lead on that authority, not entered by Gabriel directly."
+approved_at: "2026-12-10"
 
 # Deliberately absent: `approved_by`, `approved_at`. They are what the
 # Clinical Lead adds in the same change that sets `status: approved`.
