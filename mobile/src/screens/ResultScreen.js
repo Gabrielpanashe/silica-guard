@@ -10,6 +10,7 @@ import { colours, light, typography, spacing, radius, riskConfig } from '../them
 import { offlineScore } from './QuestionScreen';
 import { resolveMinerId, getWorkerByPhone, submitScreening } from '../services/api';
 import { queueOfflineScreening } from '../services/offlineQueue';
+import { getScreenerName } from '../services/settings';
 
 // Backend timestamps are SQLite-style "YYYY-MM-DD HH:MM:SS" (space-
 // separated, no 'Z') — append it so Date() parses as UTC rather than
@@ -71,7 +72,7 @@ export default function ResultScreen({ navigation, route }) {
         screening = await submitScreening({
           miner_id: minerId,
           answers,
-          screened_by: "VHW",
+          screened_by: await getScreenerName(),
           offline_fallback_used: false,
         });
       } catch (e) {
@@ -174,7 +175,8 @@ export default function ResultScreen({ navigation, route }) {
       // affect the result already on screen.
       try {
         await queueOfflineScreening({
-          miner, answers, screened_by: 'VHW', client_session_uuid: sessionUuid.current,
+          miner, answers, screened_by: await getScreenerName(),
+          client_session_uuid: sessionUuid.current,
         });
         setQueued(true);
       } catch (queueErr) {

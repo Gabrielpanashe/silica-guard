@@ -20,6 +20,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import { resolveMinerId, submitScreening } from './api';
+import { runPipeline, explainBlocked } from './v2';
 import { seal, open, isSealed, keyToHex, keyFromHex, KEY_BYTES } from './queueCrypto';
 
 // ─────────────────────────────────────────────────────────────
@@ -195,6 +196,31 @@ export async function queueOfflineScreening({ miner, answers, screened_by, clien
   return entry;
 }
 
+/**
+ * Queues a v2 screening: the whole resolve → consent → screen bundle, so a
+ * worker met for the first time with no signal can still be screened and
+ * replayed in order later. `entry.miner` is kept for display only.
+ */
+export async function queueV2Screening(v2Entry, miner, { blocked = false, lastError = null } = {}) {
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    v2: { ...v2Entry, offline: true },
+    client_session_uuid: v2Entry.client_session_uuid,
+    miner,
+    screened_by: v2Entry.screened_by,
+    queuedAt: new Date().toISOString(),
+    attempts: 0,
+    lastError,
+    blocked,
+  };
+  await exclusive(async () => {
+    const queue = await readQueue();
+    queue.push(entry);
+    await writeQueue(queue);
+  });
+  return entry;
+}
+
 /** Number of unreadable queue blobs set aside (never deleted) — see readQueue. */
 export async function getQuarantinedCount() {
   try {
@@ -234,6 +260,28 @@ async function runSync() {
   const failed = new Map(); // id -> entry with attempts/lastError updated
 
   for (const entry of queue) {
+    // A v2 entry the server refused for a reason retrying cannot fix. It stays
+    // in the queue — a screening is never discarded — but is not resent.
+    if (entry.blocked) continue;
+
+    if (entry.v2) {
+      try {
+        await runPipeline(entry.v2);
+        syncedIds.add(entry.id);
+      } catch (e) {
+        failed.set(entry.id, {
+          ...entry,
+          // Keep the steps that did land (person resolved, consent recorded)
+          // so the next attempt resumes instead of repeating them.
+          v2: e.entry ? { ...entry.v2, ...e.entry } : entry.v2,
+          attempts: (entry.attempts || 0) + 1,
+          lastError: e.retryable ? (e.message || 'Unknown error') : explainBlocked(e),
+          blocked: e.retryable === false,
+        });
+      }
+      continue;
+    }
+
     try {
       const minerId = await resolveMinerId(entry.miner);
       await submitScreening({

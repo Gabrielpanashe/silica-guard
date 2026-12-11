@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { colours, light, typography, spacing, radius } from '../theme';
 import MineSitePicker from '../components/MineSitePicker';
 import { useOutreachSite } from '../context/OutreachSiteContext';
+import { isV2Enabled } from '../services/connection';
 
 export default function IntakeScreen({ navigation }) {
   // Defaults to whichever mine is selected on Home (10 August) — was
@@ -22,6 +23,10 @@ export default function IntakeScreen({ navigation }) {
   const [name, setName]         = useState('');
   const [phone, setPhone]       = useState('');
   const [mineSite, setMineSite] = useState(defaultSite);
+  const [cardCode, setCardCode] = useState('');
+  // v2 (Settings → Screening pipeline): identity is the card code, consent comes
+  // next, and the questions come from the server. Off by default.
+  const v2 = isV2Enabled();
   const [errors, setErrors]     = useState({});
 
   const validate = () => {
@@ -34,13 +39,18 @@ export default function IntakeScreen({ navigation }) {
 
   const handleNext = () => {
     if (!validate()) return;
-    navigation.navigate('Question', {
-      miner: {
-        name:      name.trim(),
-        phone:     phone.trim(),
-        mine_site: mineSite.trim(),
-      },
-    });
+    const miner = {
+      name:      name.trim(),
+      phone:     phone.trim(),
+      mine_site: mineSite.trim(),
+    };
+    if (v2) {
+      navigation.navigate('Consent', {
+        miner: { ...miner, participant_code: cardCode.trim().toUpperCase() || undefined },
+      });
+      return;
+    }
+    navigation.navigate('Question', { miner });
   };
 
   return (
@@ -57,7 +67,7 @@ export default function IntakeScreen({ navigation }) {
           <Text style={s.headerShona}>Kuongorora Mushandi Mutsva</Text>
         </View>
         <View style={s.stepBadge}>
-          <Text style={s.stepText}>Step 1 of 2</Text>
+          <Text style={s.stepText}>{v2 ? 'Step 1 of 3' : 'Step 1 of 2'}</Text>
         </View>
       </View>
 
@@ -102,9 +112,30 @@ export default function IntakeScreen({ navigation }) {
             />
             {errors.phone && <Text style={s.errorText}>{errors.phone}</Text>}
             <Text style={s.fieldHint}>
-              Phone number is the miner's permanent ID — used to link all future screenings
+              {v2
+                ? "The phone number is a contact only. It does not identify the miner."
+                : "Phone number is the miner's permanent ID — used to link all future screenings"}
             </Text>
           </View>
+
+          {v2 && (
+            <View style={s.field}>
+              <Text style={s.fieldLabel}>Card code</Text>
+              <TextInput
+                style={s.input}
+                placeholder="e.g. 8NBNFM — leave empty if none"
+                placeholderTextColor={light.textMuted}
+                value={cardCode}
+                onChangeText={setCardCode}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={12}
+              />
+              <Text style={s.fieldHint}>
+                The code on the worker's card links this visit to their earlier ones. A new code is issued if they have none.
+              </Text>
+            </View>
+          )}
 
           {/* Mine Site */}
           <View style={s.field}>
