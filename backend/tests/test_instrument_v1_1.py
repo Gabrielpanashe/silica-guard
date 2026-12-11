@@ -1,18 +1,11 @@
 """SILICA-ASM v1.1: the transcription assertions for version two.
 
 Item 1.4's follow-up. Built to the Clinical Lead's specification of
-10 December 2026 and held as `clinical/proposed/SILICA-ASM-v1.1.yaml` with
-`status: draft`, so `instrument_store.read_active()` keeps selecting v1 and
-this version classifies nobody until it is approved.
-
-**Why the profiles are not a `*.fixtures.yaml` file.** The regression harness
-and `scripts/validate_fixtures.py` both require any fixtures file to carry
-`approved_by` -- "an expected tier is a clinical assertion" -- and this
-version has no approval yet. Rather than relax that gate for a draft, the
-profiles live in `backend/tests/fixtures/silica_asm_v1_1_profiles.yaml` under
-a name the validators do not claim, and this module runs them. The gates are
-untouched; `scripts/approve_instrument.py` moves both files under them, with
-the Clinical Lead's name attached, in one command.
+10 December 2026, held as a draft in `clinical/proposed/` until 11 December
+2026 while its profiles sat in `backend/tests/fixtures/` under a name the
+validators did not claim -- because the fixtures gate requires an
+`approved_by` and a draft has none, and relaxing that gate for a draft was
+the wrong trade.
 
 So the split is the same one that holds everywhere else in this repository:
 **Approved on 11 December 2026** and moved to
