@@ -7,7 +7,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from database import format_datetime, get_db
-from db_models import Facility, Miner, OutreachVisit, Referral, Screening
+from db_models import (Facility, Miner, OutreachVisit, Person, Referral,
+                       Screening, ScreeningResult, ScreeningSession, Site)
 from models import (
     DashboardTodayOut,
     MinerSummary,
@@ -68,12 +69,112 @@ def _avg_rescreen_interval_days(db: Session) -> Optional[float]:
     return round(sum(gaps_days) / len(gaps_days), 1)
 
 
-def _referral_to_out(referral: Referral) -> ReferralOut:
+#: What a v2 referral shows where a v1 one shows a name. A participant code,
+#: never a decrypted name -- see `_v2_context` for why that is not laziness.
+UNRESOLVED_NAME = "(unidentified)"
+UNRESOLVED_TIER = "UNKNOWN"
+
+
+def _v2_context(db: Session, referrals: list[Referral]) -> dict[int, dict]:
+    """Name, site and tier for referrals that have no v1 miner or screening.
+
+    **The bug this fixes.** A referral created by the v2 pipeline is keyed to
+    a `result_id` and a `person_id` and has no `miner_id` or `screening_id` --
+    `db_models.Referral` says so in its own comments. `_referral_to_out` read
+    `referral.miner.name` unconditionally, so one v2 row made the whole of
+    `GET /api/referrals` raise `AttributeError` and return 500. The dashboard's
+    CORS error was a symptom: a 500 goes out without the CORS headers.
+    Fourteen such rows reached production with the 11 December demonstration
+    seed, which is when the route started failing.
+
+    **Why the name is a participant code and not the person's name.** The name
+    is on `persons` as `name_encrypted` and could be decrypted here. It must
+    not be. This route is guarded by `routers.auth.get_current_user` -- a flat
+    Bearer check with no scope -- not by the v2 role model in
+    `services/authz.py`. Decrypting a name behind it would recreate exactly
+    the defect `CLAUDE.md` records for 3 November, where every route in
+    `persons.py` took any valid token and so "a researcher, a national
+    stakeholder or a programme sponsor could read a decrypted name". The
+    hospital lookup in `routers/referral_lookup.py` already answers a v2
+    referral with the participant code for the same reason, so this is the
+    consistent answer rather than a new one.
+
+    A coordinator who needs the name has `GET /api/v2/...`, which is scoped.
+
+    Bulk-loaded in four queries rather than three per row: 42 referrals would
+    otherwise be 126 round trips to Supabase on every dashboard load.
+    """
+    v2 = [r for r in referrals if r.miner_id is None or r.screening_id is None]
+    if not v2:
+        return {}
+
+    result_ids = {r.result_id for r in v2 if r.result_id}
+    person_ids = {r.person_id for r in v2 if r.person_id}
+
+    results = {
+        row.id: row for row in db.scalars(
+            select(ScreeningResult).where(ScreeningResult.id.in_(result_ids or {-1}))
+        )
+    }
+    sessions = {
+        row.id: row for row in db.scalars(
+            select(ScreeningSession).where(
+                ScreeningSession.id.in_({r.session_id for r in results.values()} or {-1})
+            )
+        )
+    }
+    sites = {
+        row.id: row.name for row in db.scalars(
+            select(Site).where(
+                Site.id.in_({s.site_id for s in sessions.values() if s.site_id} or {-1})
+            )
+        )
+    }
+    people = {
+        row.id: row for row in db.scalars(
+            select(Person).where(Person.id.in_(person_ids or {-1}))
+        )
+    }
+
+    out: dict[int, dict] = {}
+    for referral in v2:
+        result = results.get(referral.result_id)
+        session = sessions.get(result.session_id) if result else None
+        person = people.get(referral.person_id)
+        out[referral.id] = {
+            # The code is what the worker carries on a card, so it is also
+            # what a coordinator can act on.
+            "miner_name": (person.participant_code if person and person.participant_code
+                           else UNRESOLVED_NAME),
+            # `site_text` is the free-text fallback the session already carries
+            # for a site that is not in the register yet.
+            "mine_site": (sites.get(session.site_id) if session else None)
+                         or (session.site_text if session else None),
+            # Never invented. A referral whose result cannot be read shows
+            # UNKNOWN rather than a tier that might be wrong -- a wrong tier
+            # on a referral queue is worse than a visibly missing one.
+            "tier": result.tier if result else UNRESOLVED_TIER,
+        }
+    return out
+
+
+def _referral_to_out(referral: Referral, context: dict | None = None) -> ReferralOut:
+    """`context` carries the v2 fields for referrals with no v1 miner.
+
+    Defaulted to `None` so a v1-only caller is unchanged, but a v2 row with no
+    context still cannot raise: it falls back to the same explicit
+    placeholders rather than dereferencing `None`.
+    """
+    extra = (context or {}).get(referral.id, {})
+    miner = referral.miner
+    screening = referral.screening
     return ReferralOut(
         id=referral.id,
-        miner_name=referral.miner.name,
-        mine_site=referral.miner.mine_site,
-        tier=referral.screening.tier,
+        miner_name=(miner.name if miner is not None
+                    else extra.get("miner_name", UNRESOLVED_NAME)),
+        mine_site=(miner.mine_site if miner is not None else extra.get("mine_site")),
+        tier=(screening.tier if screening is not None
+              else extra.get("tier", UNRESOLVED_TIER)),
         status=referral.status,
         deadline=format_datetime(referral.deadline),
         pre_alert_sent=bool(referral.pre_alert_sent),
@@ -284,7 +385,7 @@ def dashboard_week(db: Session = Depends(get_db), user: dict = Depends(get_curre
 @router.get("/referrals", response_model=list[ReferralOut])
 def list_referrals(db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
     referrals = db.scalars(select(Referral).order_by(Referral.created_at.desc())).all()
-    return [_referral_to_out(r) for r in referrals]
+    return [_referral_to_out(r, _v2_context(db, list(referrals))) for r in referrals]
 
 
 @router.patch("/referrals/{referral_id}", response_model=ReferralOut)
@@ -311,7 +412,9 @@ def update_referral_status(
         referral.closed_at = _utcnow()
     db.commit()
     db.refresh(referral)
-    return _referral_to_out(referral)
+    # Same context as the list route: a v2 referral updated here must come
+    # back with its participant code and tier, not with the placeholders.
+    return _referral_to_out(referral, _v2_context(db, [referral]))
 
 
 @router.post("/referrals/notify-email", response_model=ReferralNotifyOut)
