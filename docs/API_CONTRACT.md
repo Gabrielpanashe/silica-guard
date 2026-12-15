@@ -312,6 +312,22 @@ Requires `Authorization: Bearer <token>`.
 
 `reminder_stage` (new) and the `reminded`/`escalated` statuses are now live, driven by an in-process scheduler (`backend/services/referral_cascade.py`, fired via APScheduler in `main.py`) — **not** synchronously on any request: RED gets one reminder at ~24h and escalates at 48h if still unattended; ORANGE reminds at day 3 and day 7 and escalates at day 14. This only runs while the server process is awake — see the free-tier notes in `docs/STACK.md`.
 
+**`miner_name` is a participant code for a v2 referral (15 December 2026, real bug fix).** A referral created by the v2 pipeline is keyed to `result_id` and `person_id` and has no `miner_id` or `screening_id`. Until this fix `_referral_to_out` read `referral.miner.name` unconditionally, so **one v2 row made this whole route answer 500** — and because a 500 carries no CORS headers, the dashboard reported a CORS error instead. Fourteen such rows reached production with the 11 December demonstration seed.
+
+The field shapes are unchanged; what a v2 row puts in three of them is not:
+
+| field | v1 referral | v2 referral |
+|---|---|---|
+| `miner_name` | the miner's name | the person's **`participant_code`** (e.g. `"DEMOM003"`), or `"(unidentified)"` if the referral has no resolvable person |
+| `mine_site` | `miners.mine_site` | the session's site name, or its `site_text` fallback, or `null` |
+| `tier` | `screenings.tier` | the result's tier, or `"UNKNOWN"` if the result cannot be read |
+
+**A decrypted name is deliberately not returned here.** The name exists on `persons.name_encrypted` and could be decrypted, but this route is guarded by `routers.auth.get_current_user` — a flat Bearer check with no scope — rather than by the role model in `services/authz.py`. Returning a name behind it would recreate the defect recorded for 3 November, where any valid token could read a decrypted name. `GET /api/referrals/lookup/{code}` already answers a v2 referral with the participant code for the same reason. A consumer that needs the name must use the scoped `/api/v2` surface.
+
+`"UNKNOWN"` is not one of the four tiers and is never produced by the clinical engine — it means the referral's result row could not be read. A client should show it as unresolved rather than mapping it to a colour; a wrong tier on a referral queue is worse than a visibly missing one.
+
+**Still outstanding:** `GET /api/dashboard/today` inner-joins `Miner` and `Screening`, so it silently **drops** every v2 referral from `refer_now` rather than counting it. That route answers 200 throughout, which is why the 500 looked isolated. Covered by a strict `xfail` in `backend/tests/test_referrals_v2_on_the_v1_dashboard.py` and not fixed in the same change, because the mobile Home screen reads it.
+
 ### `PATCH /api/referrals/{referral_id}` — LIVE (new status lifecycle)
 
 Requires `Authorization: Bearer <token>`.
