@@ -41,7 +41,7 @@ first had been attempted.
   it.
 
 **The demonstration recipient is enforced here, not remembered.** Email goes
-only to `DEMO_RECIPIENT` unless `OUTBOX_ALLOW_ANY_RECIPIENT` is explicitly
+only to `demo_recipient()` unless `OUTBOX_ALLOW_ANY_RECIPIENT` is explicitly
 set. `docs/STACK.md` wants gateway credentials separated per environment and
 there is one set today, so the control that actually exists is this one: a
 demonstration cannot send a referral to a real facility inbox by accident,
@@ -102,10 +102,17 @@ def demo_recipient() -> str:
             or DEFAULT_DEMO_RECIPIENT).lower()
 
 
-#: Kept as a module attribute for the callers and tests that read it, but it
-#: is now a snapshot of the environment at import. Anything deciding whether
-#: to send must call `demo_recipient()`, which re-reads it.
-DEMO_RECIPIENT = demo_recipient()
+# There is deliberately no `DEMO_RECIPIENT` constant any more.
+#
+# It existed for one day as a snapshot of the environment at import, "for the
+# callers and tests that read it", and that made two sources of truth for one
+# address: `screening_v2.py` enqueued to the snapshot while `guarded_sender`
+# checked the live value. They agree only while nothing changes the variable
+# after the process starts -- and on 11 December 2026 something did, which is
+# how four outbox tests started failing locally and passing in CI.
+#
+# A send gate and the thing it gates must read the same value at the same
+# time. Call `demo_recipient()`.
 
 STATUSES = ("queued", "sending", "sent", "failed_permanent")
 
