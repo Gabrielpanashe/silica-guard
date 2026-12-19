@@ -33,6 +33,25 @@ os.environ.setdefault(
 os.environ.setdefault(
     "CONTACT_ENCRYPTION_KEY", base64.urlsafe_b64encode(_TEST_KEY_MATERIAL).decode()
 )
+# Outbound restrictions are CLEARED, not defaulted, and that difference is
+# the whole point. `OUTBOUND_ALLOWLIST` and `DEMO_EMAIL_RECIPIENT` are set in
+# `backend/.env` on a machine that has run a demonstration, and
+# `services/outbound_allowlist.py` reads them at call time -- so on 11
+# December 2026 the full suite failed fourteen tests locally and passed
+# cleanly in CI, purely because CI had no `.env`. Every one of those failures
+# was a send test behaving correctly under a restriction it never asked for.
+#
+# `setdefault` would not fix it: the variable is already set. The suite has to
+# unset it, for the same reason it is SQLite-only and ignores `DATABASE_URL`
+# (§16.2) -- a test result that depends on the operator's environment is not
+# a test result. Tests that want the allowlist on set it themselves with
+# `monkeypatch.setenv`.
+#
+# It is an autouse fixture rather than a module-level `pop`, and that is not
+# tidiness. The first attempt popped them at import time -- but conftest
+# imports `main`, and `main.py` line 8 calls `load_dotenv()`, which put all
+# three straight back before a single test ran. A fixture runs after every
+# import has finished, which is the only place this can work.
 # Plain configuration, not a "detect pytest" hack — no test should ever
 # start a background scheduler thread (would leak across the per-test
 # TestClient instances and slow the suite down for no benefit; the cascade
@@ -42,6 +61,14 @@ os.environ.setdefault("SCHEDULER_ENABLED", "false")
 import database  # noqa: E402
 import main  # noqa: E402
 from services import email_notifications, notifications  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_outbound_restrictions(monkeypatch):
+    """Clear demonstration messaging settings leaking in from `backend/.env`."""
+    for name in ("OUTBOUND_ALLOWLIST", "DEMO_EMAIL_RECIPIENT",
+                 "OUTBOX_ALLOW_ANY_RECIPIENT"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
