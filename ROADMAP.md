@@ -2,7 +2,11 @@
 
 > Derived from `docs/master/MASTER_REFERENCE.md` §21.4 and §22 (Master Reference v1.0, September 2026). The master document wins on any conflict. Dates are changed there first and reflected here in the same week. Updated at each phase close.
 
-**Current phase: Phase Zero — Foundation.** Week one begins Monday 21 September 2026. Every deadline is the Friday of the week named.
+**Current phase: Phase One — Core rebuild. Largely built, not closed.** Updated 30 December 2026.
+
+Phase Zero's technical items are done and its non-technical ones are mostly not, so the two phases are running together rather than in sequence. **Phase One cannot close**, because its exit criterion requires a deterministic tier on *both* channels and USSD still runs the prototype classifier (`USSD_V2_ENABLED` is not set on production). Phase Zero cannot close either: item 0.5, the staging environment, is unbuilt, and the clinical workstream is open.
+
+Dates below are from the master document and are kept for the record. They are not the current schedule — the project is past them, and the three institutional dependencies (ethics, shortcode, Ministry clearance) have not moved on a calendar the team controls.
 
 ## Method
 
@@ -27,6 +31,18 @@ The organising principle is that the team is standing at the last moment when th
 
 **Exit criteria**: founders agreement signed, website live, instrument specification at a reviewable draft, schema design agreed, wave one letters sent, shortcode process opened.
 
+**Against those criteria on 30 December 2026** — read from the repository, not from memory:
+
+| Criterion | State |
+|---|---|
+| Schema design agreed | **Met.** Migrations `0004` to `0013` are in the chain and the PostgreSQL forward/backward job gates them. |
+| Instrument specification at a reviewable draft | **Exceeded and undercut at once.** v1 and v1.1 are both approved and loaded, but every citation in them reads `TODO-CLINICAL`, no patient-facing wording is written, and PR #66 carries no review from the Clinical Lead. |
+| Website live | **Met** (`website/`, Takudzwa). |
+| Founders agreement signed | Not confirmed in this repository. |
+| Wave one letters sent | Partly — a letter to Prof Moyo is drafted in the working tree; the Ministry requirements went on 24 December (team lead's report, no artefact here). |
+| Shortcode process opened | Not confirmed in this repository. |
+| **Item 0.5 — staging** | **Not built.** One service is still production and the demonstration target. This is the single Phase Zero item that keeps costing the team: the 11 December demonstration ran against production because there was nowhere else to run it. |
+
 ### Phase One — Core rebuild (~3 months, overlapping the end of Phase Zero)
 
 Where the five irreversible decisions become code, while the database still holds nothing but demonstration data.
@@ -42,6 +58,19 @@ Where the five irreversible decisions become code, while the database still hold
 - Mobile application rebuilt to render an instrument received as data rather than hardcoded questions.
 
 **Exit criteria**: a worker can be screened end to end on both channels against a versioned instrument, with a deterministic tier, a recorded consent, a resolved identity and a stored instrument version, with no language model anywhere on the clinical path.
+
+**Against those criteria on 30 December 2026** — clause by clause, because the phase is close enough that a summary would hide which part is missing:
+
+| Clause | State |
+|---|---|
+| a versioned instrument | **Met.** SILICA-ASM v1.1 approved and live; results stamped with code, version and ruleset. |
+| a deterministic tier | **Met on the app and the v1 route.** The cascade decides; overrides run last and only raise. |
+| a recorded consent | **Met as a mechanism.** Six permissions, versioned text, a hard gate before scoring. The text on production is demonstration wording. |
+| a resolved identity | **Met.** Participant codes, deterministic match on a hashed national ID, probabilistic bundle queued and never applied, reversible merges. |
+| no language model on the clinical path | **Met in behaviour, not in the tree.** No router imports `ai_risk_engine` and four tests assert it; the module and its prompt still exist. |
+| **on both channels** | **NOT MET.** USSD still runs the prototype classifier. This one clause is what holds the phase open. |
+
+So the honest position is that Phase One is one channel short of its own definition, and the pilot is additionally gated on the wording (1.6b), worker-facing messaging, and `pilot_readiness.py` going green.
 
 ### Phase Two — Channel hardening (~2 months, overlapping Phase One)
 
@@ -185,4 +214,5 @@ Master document Appendix E, in order. Everything here is either a long-lead exte
 | Phase | Status | Closed |
 |---|---|---|
 | Healthathon prototype (July–August 2026) | Complete. Cimas Healthathon 3.0 won, August 2026. Dated build history in `docs/PROGRESS_LOG.md`. | 28 August 2026 |
-| Phase Zero — Foundation | **In progress** | — |
+| Phase Zero — Foundation | **In progress.** Technical items done; staging (0.5), the clinical workstream and the legal workstream open. | — |
+| Phase One — Core rebuild | **In progress, largely built.** Held open by the USSD channel; see the clause table above. | — |
