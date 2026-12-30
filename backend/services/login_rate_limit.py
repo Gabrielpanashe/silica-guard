@@ -76,13 +76,35 @@ its budget and lock it for `LOGIN_LOCKOUT_SECONDS`. It is inherent to keying by
 account, which is what catches distributed stuffing, and the mitigation is that
 the window is short. Fifteen minutes is a nuisance; a day would be a weapon.
 
-WHAT IS NOT HERE
-----------------
-No cross-account alarm. The lookup limiter has one because a distributed walk
-of the code space trips no per-caller budget; the same shape exists here (one
-guess against each of ten thousand accounts from ten thousand addresses) and
-**this module does not see it**. It was not asked for and is named rather than
-quietly built: see `docs/SECURITY.md`.
+THE CROSS-ACCOUNT ALARM -- ADDED 31 DECEMBER, AND IT NEVER REFUSES
+------------------------------------------------------------------
+Both budgets above are per key, and a wide spray trips neither: one guess
+against each of ten thousand accounts, from ten thousand addresses, is one
+failure per account and one per address. Nothing is locked out and nothing is
+wrong, and that is the shape somebody with a list of emails and a botnet would
+choose precisely because it is invisible to per-key counting.
+
+So failures are also counted **across every account and every address** in a
+rolling window. Above `LOGIN_GLOBAL_FAILURE_THRESHOLD`, one warning and one
+audit row per window.
+
+**It cannot refuse, lock out or delay anybody, and that is not a limitation.**
+A global threshold that blocked would hand any attacker a way to lock the
+entire team out of the dashboard with traffic they do not even have to aim --
+a denial of service bought for the price of some failed sign-ins, and worse
+than the spray it would prevent. The alarm's whole job is to make a spray
+*visible*: nobody is watching this log continuously today, which is why the
+audit row exists and why `GET /api/health` carries the count.
+
+**It is per process, like everything else here.** Two instances halve its
+sensitivity rather than doubling the threshold, which is the safe direction
+for an alarm but is still a reason it needs revisiting with staging.
+
+WHAT IS STILL NOT HERE
+----------------------
+Nothing alerts a human. The row and the warning are written where somebody
+has to go and look. Routing them anywhere -- email, a dashboard tile, a
+pager -- is not built and is not pretended to be.
 """
 
 from __future__ import annotations
@@ -142,6 +164,29 @@ ATTEMPT_WINDOW_SECONDS = int(os.getenv("LOGIN_ATTEMPT_WINDOW", "300"))
 #: The switch to pull if it misfires in the field.
 ENABLED = os.getenv("LOGIN_RATE_LIMIT_ENABLED", "true").lower() != "false"
 
+#: Failed sign-ins across **every** account and address in a rolling window,
+#: above which one warning and one audit row are written. Never a refusal.
+#:
+#: **Fifty in ten minutes is an operational estimate, not an evidence-backed
+#: figure**, and it is said plainly because `docs/FIGURES.md` governs every
+#: number that describes the world and this one describes only our own
+#: traffic. The reasoning: the dashboard has a handful of users, so a bad
+#: morning across the whole team is a few failures, and fifty is far above
+#: that and far below the thousands a spray needs to be worth running. It
+#: should be re-set from observed data once there is any -- too low and the
+#: row is noise nobody reads, which is worse than no row at all.
+GLOBAL_FAILURE_THRESHOLD = int(os.getenv("LOGIN_GLOBAL_FAILURE_THRESHOLD", "50"))
+GLOBAL_FAILURE_WINDOW_SECONDS = int(os.getenv("LOGIN_GLOBAL_FAILURE_WINDOW", "600"))
+
+#: Its own switch, separate from `ENABLED`. Turning the *limiter* off during
+#: an incident should not also blind the thing that tells you an incident is
+#: happening, so the alarm survives `LOGIN_RATE_LIMIT_ENABLED=false`. That is
+#: why it counts on an instance of its own rather than riding the address
+#: budget's `record_miss()`, which returns early when the limiter is off.
+GLOBAL_ALARM_ENABLED = (
+    os.getenv("LOGIN_GLOBAL_ALARM_ENABLED", "true").lower() != "false"
+)
+
 
 #: Counters for `GET /api/health`. Separate from the lookup's dict: one
 #: surface's lockouts must never be read as another's.
@@ -149,7 +194,11 @@ counters: dict[str, int] = {
     "limiter_failures": 0,
     "lockouts_started": 0,
     "requests_refused": 0,
-    "global_miss_alarms": 0,
+    #: Not `global_miss_alarms`: there is no such thing as a miss on this
+    #: route. The counted event is a failed sign-in, and a counter named for
+    #: the wrong event is a documentation defect that shows up on a health
+    #: check rather than in a file somebody might reread.
+    "global_alarms": 0,
 }
 
 
@@ -187,12 +236,37 @@ address_limiter = Limiter(
 )
 
 
+#: **A counter, not a limiter.** It holds no per-key buckets and is never
+#: asked whether a caller may proceed -- `note_global_event()` is the only
+#: method called on it. It exists as a separate instance rather than as a flag
+#: on `address_limiter` for two reasons: the address budget's `record_miss()`
+#: returns early when the limiter is disabled, which would take the alarm down
+#: with the control it is meant to watch over; and feeding the alarm from a
+#: budget would make one failed sign-in count once or twice depending on
+#: whether the email parsed, which is the sort of off-by-one that makes a
+#: threshold meaningless.
+global_alarm_counter = Limiter(
+    budgets=Budgets(
+        global_threshold=GLOBAL_FAILURE_THRESHOLD,
+        global_window=GLOBAL_FAILURE_WINDOW_SECONDS,
+    ),
+    counters=counters,
+    global_alarm=GLOBAL_ALARM_ENABLED,
+    global_counter_key="global_alarms",
+    label="login-global",
+)
+
+
 def snapshot() -> dict[str, object]:
     """What `/api/health` reports. Counts only -- never an address, never an
     email, never a hash of one."""
     return {
         "account_mode": ACCOUNT_MODE if ENABLED else "off",
         "address_mode": ADDRESS_MODE if ENABLED else "off",
+        #: Not a mode. The alarm cannot refuse, so `observe` and `enforce`
+        #: would describe identical behaviour, and a field that reports a
+        #: distinction the code does not make is worse than no field.
+        "global_alarm": "on" if GLOBAL_ALARM_ENABLED else "off",
         "enforcing": ENABLED and ACCOUNT_MODE == "enforce",
         **counters,
     }
@@ -235,6 +309,7 @@ def reset() -> None:
     breaking depending on collection order."""
     account_limiter.reset()
     address_limiter.reset()
+    global_alarm_counter.reset()
 
 
 # ───────────────────────────────────────────── what the route calls
@@ -293,6 +368,44 @@ def _note_lockout(budget: str, decision, *, rid: str | None, object_id: str | No
             "lockout_seconds": decision.retry_after or LOCKOUT_SECONDS,
             "mode": ACCOUNT_MODE if budget == "account" else ADDRESS_MODE,
             "permanent": False,
+        },
+    )
+
+
+def _note_global_alarm(*, rid: str | None) -> None:
+    """One warning and one audit row per window when failed sign-ins across
+    **every** account cross the threshold.
+
+    Nobody is refused, delayed or locked out by this, and the row says so in
+    `locked_out: False` so a reader of `GET /api/v2/audit/refusals` is not
+    left wondering whether somebody was shut out.
+
+    It carries **no account and no address** -- not even a hashed one. There
+    is no single subject: the signal is the aggregate, and naming any one of
+    the accounts caught up in it would both be arbitrary and put an identifier
+    in a row that does not need one.
+    """
+    from services import audit
+
+    total = global_alarm_counter.global_event_count()
+    logger.warning(
+        "login cross-account failure alarm: %d failed sign-ins across all "
+        "accounts and addresses in the last %ds (threshold %d). **Nobody has "
+        "been locked out by this; it is an alert.** Check whether the "
+        "failures name many different accounts, which is a spray, or few, "
+        "which is more likely a broken client.",
+        total, GLOBAL_FAILURE_WINDOW_SECONDS, GLOBAL_FAILURE_THRESHOLD,
+    )
+    audit.record_refusal(
+        None, "auth.login_failure_alarm",
+        object_type="login", object_id="(cross-account failure alarm)",
+        request_id=rid,
+        details={
+            "reason": "global_failure_threshold",
+            "failures_in_window": total,
+            "threshold": GLOBAL_FAILURE_THRESHOLD,
+            "window_seconds": GLOBAL_FAILURE_WINDOW_SECONDS,
+            "locked_out": False,
         },
     )
 
@@ -367,11 +480,15 @@ def record_failure(keys: tuple[str | None, str], *, rid: str | None = None) -> N
     `limiter_failures` and the 401 still goes out.
     """
     akey, ikey = keys
+    alarm = False
     try:
         account = (
             account_limiter.record_miss(akey) if akey else Decision(allowed=True)
         )
         address = address_limiter.record_miss(ikey)
+        # Counted once per failed sign-in whether or not the email parsed, and
+        # whether or not the limiter is enabled. See `global_alarm_counter`.
+        alarm = global_alarm_counter.note_global_event()
     except Exception as exc:
         counters["limiter_failures"] += 1
         logger.warning(
@@ -385,6 +502,8 @@ def record_failure(keys: tuple[str | None, str], *, rid: str | None = None) -> N
         _note_lockout("account", account, rid=rid, object_id=akey.removeprefix("acct:"))
     if address.lockout_started:
         _note_lockout("address", address, rid=rid, object_id=None)
+    if alarm:
+        _note_global_alarm(rid=rid)
 
 
 def record_success(keys: tuple[str | None, str]) -> None:

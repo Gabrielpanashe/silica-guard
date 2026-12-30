@@ -440,3 +440,206 @@ def test_a_blank_email_still_spends_address_budget(client, clock, enforcing_addr
         type("R", (), {"headers": {}, "client": type("C", (), {"host": "testclient"})()})()
     )
     assert not login_rate_limit.address_limiter.locked(key).allowed
+
+
+# ─────────────────── the cross-account alarm, which refuses nothing at all
+
+@pytest.fixture()
+def low_alarm(monkeypatch):
+    """Drop the cross-account threshold to something a test can reach.
+
+    The shipped number is fifty failures in ten minutes; a test that posted
+    fifty logins would be measuring the test client rather than the alarm.
+
+    **Both the constant and the counter's pinned budget are patched**, and
+    that is a wart worth naming: `global_alarm_counter` is constructed with
+    `Budgets(global_threshold=GLOBAL_FAILURE_THRESHOLD)` at import, so the
+    constant alone decides the real threshold and the instance alone decides
+    the one in force. They cannot disagree in production -- one is built from
+    the other -- but a test that patched only one would be asserting against a
+    threshold the code was not using.
+    """
+    monkeypatch.setattr(login_rate_limit, "GLOBAL_FAILURE_THRESHOLD", 6)
+    monkeypatch.setattr(
+        login_rate_limit.global_alarm_counter, "_budgets",
+        rate_limit.Budgets(
+            global_threshold=6,
+            global_window=login_rate_limit.GLOBAL_FAILURE_WINDOW_SECONDS,
+        ),
+    )
+
+
+def _spray(client, count, prefix="nobody"):
+    """One guess against each of `count` different accounts.
+
+    The shape that trips no per-key budget: one failure per account, and on
+    the address budget a number far below its own limit. If the alarm did not
+    exist this would leave no trace beyond the per-attempt `auth.login_failed`
+    rows, which is exactly the point.
+    """
+    for i in range(count):
+        _login(client, f"{prefix}{i}@example.test", "guess")
+
+
+def test_the_alarm_action_is_registered_in_the_closed_set():
+    """Without this the row is silently dropped, not rejected.
+
+    `audit.record_refusal` swallows every exception by design, so an action
+    missing from `ACTIONS` produces no row and no error -- silence exactly
+    where an alarm is supposed to be. The remaining tests would catch it, but
+    this one says why it is fatal rather than cosmetic.
+    """
+    from services import audit
+
+    assert "auth.login_failure_alarm" in audit.ACTIONS
+
+
+def test_a_spray_across_many_accounts_trips_the_alarm(client, clock, low_alarm):
+    before = login_rate_limit.counters["global_alarms"]
+
+    _spray(client, 8)
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+    assert login_rate_limit.counters["global_alarms"] == before + 1
+
+
+def test_the_spray_that_trips_it_trips_no_per_key_budget(client, clock, low_alarm):
+    """The reason the alarm exists, asserted rather than assumed.
+
+    Eight accounts with one failure each is nowhere near the five-failure
+    account budget, and eight failures from one address is nowhere near the
+    twenty-failure address budget. Both budgets are working correctly and
+    both see nothing.
+    """
+    _spray(client, 8)
+
+    for i in range(8):
+        key = login_rate_limit.account_key(f"nobody{i}@example.test")
+        assert login_rate_limit.account_limiter.locked(key).allowed
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+
+
+def test_the_alarm_fires_once_per_window_not_once_per_failure(client, clock, low_alarm):
+    _spray(client, 20)
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+
+
+def test_a_new_window_can_alarm_again(client, clock, low_alarm):
+    _spray(client, 8)
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+
+    clock["t"] += login_rate_limit.GLOBAL_FAILURE_WINDOW_SECONDS + 1
+    _spray(client, 8, prefix="later")
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 2
+
+
+def test_normal_failure_noise_does_not_trip_it(client, clock, low_alarm):
+    """Five failures across five accounts, against a threshold of six.
+
+    A real bad morning: a few people mistyping on a shared facility
+    connection. An alarm that fired on this would be noise nobody reads,
+    which is worse than no alarm, because it teaches a reader to ignore the
+    row that matters.
+    """
+    before = login_rate_limit.counters["global_alarms"]
+
+    _spray(client, 5)
+
+    assert _rows(client, "auth.login_failure_alarm") == []
+    assert login_rate_limit.counters["global_alarms"] == before
+
+
+def test_the_alarm_locks_nobody_out(client, clock, low_alarm, enforcing_address):
+    """Twelve failures past a threshold of six, and nothing is refused.
+
+    A global threshold that blocked would let anybody shut the whole team out
+    of the dashboard with traffic they do not even have to aim -- a denial of
+    service bought for the price of some failed sign-ins, and worse than the
+    spray it would prevent.
+    """
+    lockouts = login_rate_limit.counters["lockouts_started"]
+    refused = login_rate_limit.counters["requests_refused"]
+
+    _spray(client, 12)
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+    assert login_rate_limit.counters["lockouts_started"] == lockouts
+    assert login_rate_limit.counters["requests_refused"] == refused
+    # and an account that was never part of the spray signs in as normal
+    assert _login(client, HOSPITAL, HOSPITAL_PASSWORD).status_code == 200
+
+
+def test_the_alarm_row_names_no_account_and_no_address(client, clock, low_alarm):
+    """There is no single subject. The signal is the aggregate, and naming
+    one of the accounts caught up in it would be both arbitrary and an
+    identifier in a row that does not need one."""
+    _spray(client, 8)
+
+    row = _rows(client, "auth.login_failure_alarm")[0]
+    details = json.loads(row.details)
+
+    assert details["locked_out"] is False
+    assert details["threshold"] == 6
+    assert details["failures_in_window"] >= 6
+    assert not row.allowed
+
+    blob = json.dumps(details) + str(row.object_id) + str(row.object_type)
+    assert "example.test" not in blob
+    assert "nobody" not in blob
+    assert "testclient" not in blob
+
+
+def test_the_alarm_survives_the_limiter_being_switched_off(
+    client, clock, low_alarm, monkeypatch
+):
+    """Disabling the control must not blind the thing that watches it.
+
+    `LOGIN_RATE_LIMIT_ENABLED=false` is the switch to pull if the limiter
+    misfires in the field. If the alarm rode the address budget's
+    `record_miss()` -- which returns early on a disabled limiter -- that
+    switch would also stop the only signal that sees a spray at all. It
+    counts on an instance of its own so that it does not.
+    """
+    from dataclasses import replace
+
+    for limiter in (login_rate_limit.account_limiter,
+                    login_rate_limit.address_limiter):
+        monkeypatch.setattr(
+            limiter, "_budgets", replace(limiter._budgets, enabled=False)
+        )
+
+    _spray(client, 8)
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+
+
+def test_a_failure_with_no_email_still_counts_toward_the_alarm(
+    client, clock, low_alarm
+):
+    """One failed sign-in is one counted event, parsed email or not.
+
+    This is why the alarm counts on its own instance rather than on a budget.
+    Fed from the account budget it would count nothing here, because a blank
+    email has no account key; fed from both budgets it would count a parsed
+    email twice. Either way the threshold would mean something other than
+    what it says.
+    """
+    for _ in range(8):
+        _login(client, "", "guess")
+
+    assert len(_rows(client, "auth.login_failure_alarm")) == 1
+
+
+def test_the_counter_is_named_for_the_event_it_counts(client):
+    """`global_miss_alarms` would be the lookup's word. There is no such
+    thing as a miss on this route, and a health field named for the wrong
+    event is a documentation defect that surfaces on a dashboard rather than
+    in a file somebody might reread."""
+    body = login_rate_limit.snapshot()
+
+    assert "global_alarms" in body
+    assert "global_miss_alarms" not in body
+    assert body["global_alarm"] in {"on", "off"}

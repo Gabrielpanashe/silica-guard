@@ -160,6 +160,13 @@ class Budgets:
     miss_window: int | None = None
     lockout_seconds: int | None = None
     enabled: bool | None = None
+    #: The cross-caller alarm's numbers. `None` reads the module global, like
+    #: every field above. A surface whose counted event is not a lookup miss
+    #: pins its own: fifty failed sign-ins in ten minutes and a hundred
+    #: unknown referral codes in ten minutes are not the same signal and must
+    #: not share a threshold.
+    global_threshold: int | None = None
+    global_window: int | None = None
 
 
 @dataclass
@@ -204,6 +211,7 @@ class Limiter:
         budgets: "Budgets | None" = None,
         counters: dict[str, int] | None = None,
         global_alarm: bool = True,
+        global_counter_key: str = "global_miss_alarms",
         label: str = "referral-lookup",
     ) -> None:
         #: Which numbers this instance uses. See `Budgets`.
@@ -218,17 +226,24 @@ class Limiter:
             "requests_refused": 0,
             "global_miss_alarms": 0,
         }
-        #: The cross-caller alarm is the lookup's. A surface that does not
-        #: want it says so rather than inheriting it by accident.
+        #: Whether this instance runs the cross-caller alarm. A surface that
+        #: does not want it says so rather than inheriting it by accident.
         self._global_alarm_enabled = global_alarm
+        #: Which counter the alarm increments. The lookup counts *misses* and
+        #: says so; the login surface counts *failures* and must not claim to
+        #: have counted misses, because there is no such thing on that route.
+        #: A name that describes the wrong event is the cheapest kind of
+        #: documentation defect and the hardest to notice on a dashboard.
+        self._global_counter_key = global_counter_key
         #: What a log line from this instance calls itself.
         self._label = label
         self._buckets: dict[str, _Bucket] = {}
         self._lock = threading.Lock()
-        #: Misses across every caller, for the global alarm.
-        self._global_misses: list[float] = []
+        #: The counted event across every caller, for the global alarm: a
+        #: miss on the lookup, a failed sign-in on the login surface.
+        self._global_events: list[float] = []
         #: When the current alarm window started, so one window produces one
-        #: audit row and one warning rather than one per miss.
+        #: audit row and one warning rather than one per event.
         self._global_alarm_until: float = 0.0
 
     # ── internals ──────────────────────────────────────────────────────
@@ -262,6 +277,16 @@ class Limiter:
     def _lockout_seconds(self) -> int:
         v = self._budgets.lockout_seconds
         return LOCKOUT_SECONDS if v is None else v
+
+    @property
+    def _global_threshold(self) -> int:
+        v = self._budgets.global_threshold
+        return GLOBAL_MISS_THRESHOLD if v is None else v
+
+    @property
+    def _global_window(self) -> int:
+        v = self._budgets.global_window
+        return GLOBAL_MISS_WINDOW_SECONDS if v is None else v
 
     @staticmethod
     def _prune(stamps: list[float], now: float, window: int) -> None:
@@ -356,7 +381,7 @@ class Limiter:
             bucket = self._bucket(key)
             self._prune(bucket.misses, now, self._miss_window)
             bucket.misses.append(now)
-            global_alarm = self._note_global_miss(now)
+            global_alarm = self._note_global_event(now)
 
             if len(bucket.misses) >= self._max_misses and bucket.locked_until <= now:
                 bucket.locked_until = now + self._lockout_seconds
@@ -371,34 +396,62 @@ class Limiter:
                 )
             return Decision(allowed=True, global_alarm=global_alarm)
 
-    def _note_global_miss(self, now: float) -> bool:
-        """Count a miss against every caller's total. Caller holds the lock.
+    def _note_global_event(self, now: float) -> bool:
+        """Count one event against every caller's total. Caller holds the lock.
 
         Returns True exactly once per window when the threshold is crossed, so
         the route writes one audit row and logs one warning rather than one
-        per miss. **It never locks anybody out** -- a global threshold that
-        blocked would let one attacker deny the lookup to every hospital,
-        which is a worse outcome than the enumeration it would prevent.
+        per event. **It never locks anybody out** -- a global threshold that
+        blocked would let one attacker deny the lookup to every hospital, or
+        the dashboard to the whole team, which is a worse outcome than the
+        enumeration or the spray it would prevent.
+
+        The counted event is whatever the surface calls `record_miss()` or
+        `note_global_event()` for: an unknown referral code on the lookup, a
+        failed sign-in on the login surface. The arithmetic is identical and
+        the thresholds are not, which is why they live on `Budgets`.
         """
         if not self._global_alarm_enabled:
             return False
-        self._prune(self._global_misses, now, GLOBAL_MISS_WINDOW_SECONDS)
-        self._global_misses.append(now)
-        if len(self._global_misses) < GLOBAL_MISS_THRESHOLD:
+        # Deliberately not gated on `self._enabled`: see `note_global_event`.
+        window = self._global_window
+        self._prune(self._global_events, now, window)
+        self._global_events.append(now)
+        if len(self._global_events) < self._global_threshold:
             return False
         if self._global_alarm_until > now:
             return False                       # already alarmed this window
-        self._global_alarm_until = now + GLOBAL_MISS_WINDOW_SECONDS
-        self.counters["global_miss_alarms"] += 1
+        self._global_alarm_until = now + window
+        self.counters[self._global_counter_key] += 1
         return True
 
-    def global_miss_count(self, *, now: float | None = None) -> int:
-        """Misses across all callers in the current window. For the alarm's
-        audit row, so a reader sees the scale rather than only the breach."""
+    def note_global_event(self, *, now: float | None = None) -> bool:
+        """Count one event against the cross-caller total and nothing else.
+
+        No per-key bucket is touched, no attempt or miss window moves, and
+        **nothing can be refused as a result.** Returns True exactly once per
+        window, when the threshold is crossed.
+
+        For a surface whose per-key counting happens on other instances and
+        which wants the cross-caller signal kept separate from them. The login
+        limiter uses it that way, and the separation buys one specific
+        property: **the alarm keeps working when the limiter is switched off.**
+        Disabling a control during an incident should not also blind the thing
+        that tells you the incident is happening. `record_miss()` returns
+        early on `not self._enabled`; this deliberately does not consult it.
+        """
         now = time.monotonic() if now is None else now
         with self._lock:
-            self._prune(self._global_misses, now, GLOBAL_MISS_WINDOW_SECONDS)
-            return len(self._global_misses)
+            return self._note_global_event(now)
+
+    def global_event_count(self, *, now: float | None = None) -> int:
+        """Counted events across all callers in the current window. For the
+        alarm's audit row, so a reader sees the scale rather than only the
+        breach."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            self._prune(self._global_events, now, self._global_window)
+            return len(self._global_events)
 
     def record_hit(self, key: str, *, now: float | None = None) -> None:
         """After a lookup found a referral.
@@ -416,7 +469,7 @@ class Limiter:
     def reset(self) -> None:
         with self._lock:
             self._buckets.clear()
-            self._global_misses.clear()
+            self._global_events.clear()
             self._global_alarm_until = 0.0
         for name in self.counters:
             self.counters[name] = 0
@@ -558,7 +611,7 @@ def note_global_alarm(decision: "Decision", action: str) -> None:
         return
     from services import audit
 
-    total = lookup_limiter.global_miss_count()
+    total = lookup_limiter.global_event_count()
     logger.warning(
         "referral-lookup global miss alarm: %d unknown codes across all "
         "callers in the last %ds (threshold %d). Nobody has been locked out "

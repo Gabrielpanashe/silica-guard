@@ -225,12 +225,51 @@ so that neither file's docstring claims a property the other's code has.
   `tools/xff_probe/` settles it; `LOGIN_ADDRESS_RATE_LIMIT_MODE=enforce` turns
   it on afterwards.
 
-**Named rather than built: there is no cross-account alarm.** The lookup
-limiter has one because a distributed walk of the code space trips no
-per-caller budget. The same shape exists here — one guess against each of ten
-thousand accounts from ten thousand addresses — and **this module does not see
-it.** It was not asked for and is not built; it is the obvious next addition
-if sign-in abuse is ever observed.
+**The cross-account alarm — built 31 December 2026, and it refuses nothing.**
+Both budgets above are per key, and a wide spray trips neither: one guess
+against each of ten thousand accounts, from ten thousand addresses, is one
+failure per account and one per address. Nothing is locked out and nothing
+looks wrong, which is the shape somebody with a list of emails and a botnet
+would choose precisely because per-key counting cannot see it.
+
+- Failed sign-ins are therefore counted across **every** account and address in
+  a rolling window. Above `LOGIN_GLOBAL_FAILURE_THRESHOLD`, **one warning and
+  one `auth.login_failure_alarm` audit row per window** — not per failure.
+- **It cannot refuse, lock out or delay anybody.** A global threshold that
+  blocked would hand an attacker a way to shut the entire team out of the
+  dashboard with traffic they do not even have to aim: a denial of service
+  bought for the price of some failed sign-ins, and worse than the spray it
+  would prevent. The row carries `locked_out: False` so a reader of
+  `GET /api/v2/audit/refusals` is not left wondering whether somebody was.
+- **The row names no account and no address, not even a hashed one.** There is
+  no single subject — the signal is the aggregate, and naming one of the
+  accounts caught up in it would be arbitrary and would put an identifier in a
+  row that does not need one.
+- **It counts on an instance of its own**, not on either budget. Fed from the
+  account budget it would miss a failure whose email did not parse; fed from
+  both it would count a parsed email twice. More importantly, `record_miss()`
+  returns early when the limiter is disabled, so an alarm riding a budget
+  would go dark exactly when somebody pulls `LOGIN_RATE_LIMIT_ENABLED=false`
+  during an incident. **Disabling a control must not blind the thing that
+  watches it**, and `LOGIN_GLOBAL_ALARM_ENABLED` is a separate switch for the
+  same reason.
+- **Fifty in ten minutes is an operational estimate, not an evidence-backed
+  figure**, and is marked as one because `docs/FIGURES.md` governs every
+  number that describes the world while this one describes only our own
+  traffic. The dashboard has a handful of users, so a bad morning across the
+  whole team is a few failures. It needs re-setting from observed data: too
+  low and the row is noise nobody reads, which is worse than no row at all.
+- **`observe` and `enforce` are the same thing here**, because the alarm never
+  refuses. `GET /api/health` reports `global_alarm` as `on`/`off` rather than
+  as a mode, since a field reporting a distinction the code does not make is
+  worse than no field.
+
+**Still not built, and not pretended to be: nothing alerts a human.** The
+warning and the row are written where somebody has to go and look. Routing
+them to an email, a dashboard tile or a pager is not here. **Per instance**
+applies as above — two instances halve the alarm's sensitivity rather than
+doubling its threshold, which is the safe direction but is still a reason it
+needs revisiting with staging.
 
 **And the per-instance limitation above applies to this surface too**, with the
 same deadline: the login budgets are in memory, so more than one instance
