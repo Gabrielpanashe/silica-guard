@@ -8,6 +8,7 @@ change affects -- `docs/API_CONTRACT.md` is versioned the same way.
 The v1 file is deleted with the adapter, not merged into this one.
 """
 
+from datetime import datetime
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
@@ -191,6 +192,18 @@ class ConsentDecisionsIn(BaseModel):
     channel: str = "APP"
     session_id: Optional[int] = None
     recorded_by: Optional[str] = None
+    #: The phone's own identifier for this consent screen, so replaying a
+    #: queued consent after a lost response returns what it already wrote
+    #: instead of writing a second row. Optional, and absent on every channel
+    #: that does not queue.
+    client_consent_uuid: Optional[str] = None
+    #: **When the worker decided**, ISO-8601, as against when the server
+    #: records it. Online they are the same and this may be omitted. Offline
+    #: they are not, and a consent queued before a withdrawal and replayed
+    #: after it is only distinguishable from a genuine new grant by this
+    #: field. Omitting it on a replay means the grant is refused rather than
+    #: silently restoring a withdrawn permission.
+    decided_at: Optional[datetime] = None
 
 
 class ConsentRecordOut(BaseModel):

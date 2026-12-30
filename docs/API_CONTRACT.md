@@ -734,6 +734,37 @@ The approved consent text version to show. Returns `consent_text_id`, `code`, `v
 
 **All-or-nothing.** A half-recorded consent screen is worse than a failed one, because afterwards the missing permissions are indistinguishable from refusals. A `400` leaves nothing written.
 
+**`client_consent_uuid` and `decided_at` (new 30 December 2026, real bug fix).** Both optional, both only meaningful to a client that queues work offline.
+
+```json
+{
+  "person_id": 41,
+  "consent_text_id": 3,
+  "client_consent_uuid": "6f1c…-the-phone-s-own-id",
+  "decided_at": "2026-12-28T09:14:02",
+  "decisions": { "screening_and_referral": true }
+}
+```
+
+- **`client_consent_uuid`** makes a replay idempotent. Send the same one again and the same rows come back; no second row is written. `record_many` suffixes it per permission internally, so one screen is one identifier to the client and individually idempotent on the server.
+- **`decided_at` is when the *worker* decided**, as against when the server records it. Online the two are the same and it may be omitted.
+
+**Why this exists.** A consent queued before a withdrawal and replayed after it used to **silently restore the withdrawn permission**: `record()` appended unconditionally and `_standing()` took the newest non-withdrawn row, so the replay became the standing grant. The phone cannot know a withdrawal happened. Server time cannot settle it either, because the replay genuinely does arrive later — only `decided_at` can.
+
+**New response code: `409`.** A grant decided before a later withdrawal is refused. The withdrawal stands, and the refusal is recorded in the audit log as `consent.replay_refused` — not dropped, because "what happened to this consent?" must have an answer (`docs/SECURITY.md` §14.3).
+
+> **A `409` here means the entry should be dropped from the queue, not retried.** It is not a `400`: the request was well-formed and the world moved on.
+
+**How the server decides, in three cases:**
+
+| what the client sends | treated as | result after a withdrawal |
+|---|---|---|
+| `decided_at` | that time | honoured if later than the withdrawal, `409` if earlier |
+| `client_consent_uuid` but no `decided_at` | a queued replay that did not say when | **`409`** — fails closed |
+| neither | a caller that does not queue, deciding now | **honoured** |
+
+The third row matters as much as the second: a worker who withdraws and later changes their mind in person must be able to grant again, and the first version of this rule refused exactly that.
+
 A **refusal is recorded as deliberately as a grant**: "asked and declined" is the answer an ethics committee wants, and it stops the same question being asked at every visit.
 
 Response (also returned by withdraw and by the per-person read):

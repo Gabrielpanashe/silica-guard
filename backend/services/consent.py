@@ -111,6 +111,16 @@ class ConsentError(ValueError):
     consent text, a future-phase permission, or an unknown person."""
 
 
+class ConsentReplayRefused(ConsentError):
+    """A grant decided before a later withdrawal. The withdrawal stands.
+
+    A subclass of `ConsentError` so every existing caller's `except
+    ConsentError` keeps working and returns 400 rather than 500; the router
+    catches this one first and answers 409, because "you may not" and "this is
+    stale" are different things to a phone holding a queue.
+    """
+
+
 class ConsentMissing(PermissionError):
     """An operation needs a permission the person has not granted. Raised
     rather than proceeding: proceeding is the thing consent exists to
@@ -215,6 +225,8 @@ def record(
     channel: str = "APP",
     session_id: int | None = None,
     recorded_by: str | None = None,
+    client_consent_uuid: str | None = None,
+    decided_at: datetime | None = None,
 ) -> ConsentRecord:
     """Record one decision.
 
@@ -253,6 +265,88 @@ def record(
             "not approved. Nobody is asked to agree to unapproved wording."
         )
 
+    # ── idempotency ────────────────────────────────────────────────────
+    # The phone replays a queued consent after a lost response. Without this
+    # the replay wrote a second row -- harmless on its own (same permission,
+    # same text version) and not harmless at all once a withdrawal sits
+    # between the two.
+    if client_consent_uuid:
+        existing = db.scalar(
+            select(ConsentRecord).where(
+                ConsentRecord.client_consent_uuid == client_consent_uuid
+            )
+        )
+        if existing is not None:
+            if existing.permission != permission or existing.person_id != person_id:
+                raise ConsentError(
+                    "that client_consent_uuid already records a different "
+                    "decision. A device identifier that is reused across "
+                    "permissions or people cannot make a replay idempotent, "
+                    "and silently accepting it would write the second "
+                    "decision under the first one's identity."
+                )
+            return existing
+
+    # ── an older grant may never outrank a later withdrawal ────────────
+    # `withdraw()` stamps the one standing row, and `_standing()` takes the
+    # most recent row that has not been withdrawn. A replay therefore used to
+    # insert a row with `withdrawn_at` NULL and a later `recorded_at`, which
+    # became the standing grant: **the permission came back by itself**, and
+    # the phone had no way to know the withdrawal had happened.
+    #
+    # Server time cannot settle this, because the replay really does arrive
+    # later. What settles it is when the WORKER decided, which is what
+    # `decided_at` carries.
+    #
+    # The three cases, and why the middle one is not "fail closed everywhere":
+    #
+    #   * `decided_at` given -> use it. The caller has said when.
+    #   * no `decided_at`, but a `client_consent_uuid` -> **fail closed.** A
+    #     uuid is how a QUEUEING client identifies itself, so a queueing
+    #     client that did not say when is exactly the replay this guards
+    #     against.
+    #   * neither -> the decision is now. A caller that does not queue (USSD,
+    #     the dashboard, the app while online) decides at the moment it asks,
+    #     and a worker who withdraws and later changes their mind in person
+    #     must be able to grant again. Refusing that was the first version of
+    #     this rule and it broke
+    #     `test_a_permission_can_be_granted_again_after_withdrawal` -- a
+    #     legitimate, already-tested behaviour. An over-refusal is not free:
+    #     it tells a worker their own consent could not be recorded.
+    if granted_value:
+        if decided_at is not None:
+            effective = decided_at
+        elif client_consent_uuid:
+            effective = None          # queueing client, no decision time
+        else:
+            effective = _utcnow()
+        blocking = _withdrawal_after(db, person_id, permission, effective)
+        if blocking is not None:
+            # Recorded, not dropped. `docs/SECURITY.md` §14.3 requires the
+            # withdrawal mechanism to be demonstrable, and an ethics
+            # committee asking "what happened to this consent?" must not be
+            # answered with silence.
+            from services import audit
+
+            audit.record_best_effort(
+                db, None, "consent.replay_refused",
+                object_type="consent_record", object_id=client_consent_uuid or "(none)",
+                person_id=person_id, allowed=False,
+                details={
+                    "permission": permission,
+                    "reason": "a grant decided before a later withdrawal",
+                    "withdrawn_at": blocking.withdrawn_at.isoformat()
+                    if blocking.withdrawn_at else None,
+                    "decided_at": decided_at.isoformat() if decided_at else None,
+                    "channel": channel,
+                },
+            )
+            raise ConsentReplayRefused(
+                f"{permission!r} was withdrawn after this decision was made, so "
+                "this grant does not restore it. The withdrawal stands and the "
+                "replay has been recorded."
+            )
+
     row = ConsentRecord(
         person_id=person_id,
         permission=permission,
@@ -261,10 +355,41 @@ def record(
         channel=channel,
         session_id=session_id,
         recorded_by=recorded_by,
+        client_consent_uuid=client_consent_uuid,
+        decided_at=decided_at,
     )
     db.add(row)
     db.flush()
     return row
+
+
+def _withdrawal_after(
+    db: Session, person_id: int, permission: str, decided_at: datetime | None
+) -> ConsentRecord | None:
+    """The withdrawal that this grant does not override, if there is one.
+
+    Returns the most recent withdrawal of `permission` whose `withdrawn_at` is
+    later than when this grant was decided. `decided_at=None` means the caller
+    gave no decision time and `record()` judged it a queued replay, so ANY
+    withdrawal blocks -- see `record()` for the three cases.
+    """
+    stmt = (
+        select(ConsentRecord)
+        .where(
+            ConsentRecord.person_id == person_id,
+            ConsentRecord.permission == permission,
+            ConsentRecord.withdrawn_at.is_not(None),
+        )
+        .order_by(ConsentRecord.withdrawn_at.desc())
+        .limit(1)
+    )
+    latest = db.scalar(stmt)
+    if latest is None:
+        return None
+    if decided_at is not None and latest.withdrawn_at is not None:
+        if decided_at > latest.withdrawn_at:
+            return None          # decided after the withdrawal: a real new grant
+    return latest
 
 
 def record_many(
@@ -276,6 +401,8 @@ def record_many(
     channel: str = "APP",
     session_id: int | None = None,
     recorded_by: str | None = None,
+    client_consent_uuid: str | None = None,
+    decided_at: datetime | None = None,
 ) -> list[ConsentRecord]:
     """A whole consent screen in one call, validated before anything is
     written.
@@ -290,6 +417,10 @@ def record_many(
         if permission in FUTURE_PHASE and value:
             raise ConsentError(f"{permission!r} is future-phase and cannot be granted")
 
+    # One screen, several permissions, one client identifier. The uuid is
+    # suffixed per permission so each row is individually idempotent while the
+    # screen stays one decision to the phone -- a single shared uuid would
+    # make the unique index reject the second permission on the same screen.
     return [
         record(
             db,
@@ -300,6 +431,10 @@ def record_many(
             channel=channel,
             session_id=session_id,
             recorded_by=recorded_by,
+            client_consent_uuid=(
+                f"{client_consent_uuid}:{permission}" if client_consent_uuid else None
+            ),
+            decided_at=decided_at,
         )
         for permission, value in decisions.items()
     ]
@@ -334,8 +469,17 @@ def withdraw(
 # --------------------------------------------------------------- answering
 
 def _standing(db: Session, person_id: int, permission: str) -> ConsentRecord | None:
-    """The most recent record for a permission that has not been withdrawn."""
-    return db.scalar(
+    """The most recent record for a permission that has not been withdrawn,
+    **and that was not decided before a later withdrawal.**
+
+    The second clause is the rule "an older grant may never outrank a later
+    withdrawal", enforced on the read as well as on the write. `record()`
+    already refuses such a grant, so nothing this process writes can land
+    here -- but a row written by an older build, by a migration, or by a path
+    added later would, and a permission that comes back by itself is the one
+    failure this must not have. Enforcing it in both places costs one query.
+    """
+    candidate = db.scalar(
         select(ConsentRecord)
         .where(
             ConsentRecord.person_id == person_id,
@@ -345,6 +489,15 @@ def _standing(db: Session, person_id: int, permission: str) -> ConsentRecord | N
         .order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())
         .limit(1)
     )
+    if candidate is None or not candidate.granted:
+        return candidate
+
+    # When the worker decided, falling back to when the server recorded it --
+    # which is correct for every online decision, where the two are the same.
+    effective = candidate.decided_at or candidate.recorded_at
+    if _withdrawal_after(db, person_id, permission, effective) is not None:
+        return None
+    return candidate
 
 
 def granted(db: Session, person_id: int, permission: str) -> bool:
