@@ -180,6 +180,19 @@ so that neither file's docstring claims a property the other's code has.
 - **The email is never stored, logged or compared in the clear**, and the
   account key is never joined to a person, never written to `persons` and
   never a matching key. `crypto.PURPOSES` says so beside the value.
+- **It is the same key and the same derivation as `contacts.number_hmac` and
+  `persons.name_hmac`, not a separately derived one.** Stated precisely, because
+  "purpose-derived key" would mean something stronger than what is here: the key
+  material is byte-identical across all four purposes, and the separation is in
+  the *message* — `HMAC(key, purpose + ":" + normalised_value)` — not in a subkey.
+  There is no HKDF step. Domain separation makes a cross-purpose collision
+  infeasible, which is what the separation is for, and it is **not** compartment-
+  alisation: anyone holding `IDENTITY_HMAC_KEY` can test a guess at an email just
+  as they can test a guess at a phone number. A second key was considered and
+  rejected as a second thing to configure, rotate and forget — a defensible trade,
+  and recorded here so it is a decision rather than an assumption. The rotation
+  consequences, including the one purpose rotation does *not* touch, are under
+  **Rotation** below.
 - **Every failure is identical from outside.** A wrong password, an unknown
   account and a locked-out account return the same `401` and the same string,
   and a locked-out caller gets **no `Retry-After`** — deliberately unlike the
@@ -314,6 +327,12 @@ Rotation is therefore a migration, not an edit, and the procedure below must be 
 4. Promote the new keys and remove the old ones. Record the rotation, its reason and its date.
 
 Steps 2 and 3 need the whole table, so plan it for a quiet window and expect the API to be read-only while it runs.
+
+**One column cannot be rotated at all, and step 2 above quietly assumes otherwise.** `persons.national_id_hash` has **no encrypted twin** — §16.2 says to store the national identity number only as a hash, so there is no plaintext anywhere to recompute a new digest from. Step 2 says "recompute every digest with the new HMAC key"; for this one column that is *impossible*. Rotating `IDENTITY_HMAC_KEY` therefore **permanently destroys national-identity matching** for every person already on file, and the only recovery is to re-collect the number from each one. The rotation script must say so before it runs and must not pretend the column moved with the others. This is a consequence of a decision taken deliberately, not a bug to fix — but it was unwritten, and a procedure that cannot do what it says is worse than one that admits a gap.
+
+**`login_email` is the one purpose rotation does not touch.** It keys an in-memory rate-limit bucket, nothing is stored under it, and the buckets reset on restart in any case. A rotation re-keys every live bucket, so an account part way through a lockout gets a fresh one and the lockout is lost — **it fails open for at most one `LOGIN_LOCKOUT_SECONDS` window**, which is the same exposure a deploy or a free-tier sleep already causes several times a day. No rotation step is needed for it, and that is worth stating so nobody adds one.
+
+**What rotation now breaks that it did not before:** sign-in. Since 30 December `POST /api/auth/login` requires `IDENTITY_HMAC_KEY`, so the window in step 1 where the old key is removed before the new one is promoted now takes the dashboard down as well as the register. Promote before removing, and check `identity_keys` on `GET /api/health` afterwards.
 
 ## Phone-number storage — documented tradeoff, expiring
 
