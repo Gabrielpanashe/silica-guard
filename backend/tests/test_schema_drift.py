@@ -212,8 +212,18 @@ def test_health_still_answers_when_the_database_is_down(client, monkeypatch):
         "status": "ok",
         "database": "down",
         "lookup_limiter": body["lookup_limiter"],
+        "login_limiter": body["login_limiter"],
+        "identity_keys": body["identity_keys"],
     }
     assert set(body["lookup_limiter"]) == {
         "mode", "enforcing", "limiter_failures", "lockouts_started",
         "requests_refused", "global_miss_alarms",
     }
+    # Two modes, not one: the account budget enforces (it is keyed by an HMAC
+    # of the email and no address is involved), the address budget observes
+    # until the proxy hop count is confirmed.
+    assert set(body["login_limiter"]) == {
+        "account_mode", "address_mode", "enforcing", "limiter_failures",
+        "lockouts_started", "requests_refused", "global_miss_alarms",
+    }
+    assert body["identity_keys"] in {"ok", "missing"}

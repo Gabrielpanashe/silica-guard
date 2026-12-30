@@ -249,6 +249,23 @@ def health(recheck: bool = False):
     from services import rate_limit
 
     body["lookup_limiter"] = rate_limit.snapshot()
+    # The login limiter, 30 December 2026. Two modes rather than one: the
+    # account budget is keyed by an HMAC of the email and enforces, while the
+    # address budget is keyed by the caller address and observes until
+    # `tools/xff_probe/` confirms the proxy hop count. Reported separately so
+    # the live state is readable without reading configuration, and so
+    # `limiter_failures > 0` -- which on this surface means logins are being
+    # **refused**, not allowed -- is visible from outside.
+    from services import login_rate_limit
+
+    body["login_limiter"] = login_rate_limit.snapshot()
+    # Whether the identity keys are present. Additive for the same reason:
+    # login now needs `IDENTITY_HMAC_KEY` to key its account budget, so a
+    # server missing it refuses every sign-in, and that must be visible
+    # before a demonstration rather than at the sign-in box.
+    from services import crypto
+
+    body["identity_keys"] = "ok" if crypto.keys_configured() else "missing"
     # Additive, 16 November 2026. The v1 adapter (items 1.9 and 1.11) is
     # built and dormant, and what it is waiting for is not visible from
     # outside -- the same class of problem as `schema`, which was added

@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from db_models import User
 from models import LoginRequest, LoginResponse
-from services import audit, authz
+from services import audit, authz, login_rate_limit
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -200,16 +200,29 @@ def _prototype_accounts() -> dict:
 @router.post("/auth/login", response_model=LoginResponse)
 def login(
     payload: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
     rid: str = Depends(request_id),
 ):
     """Sign in against the `users` table, falling back to the prototype
     accounts **only while no real user exists**.
 
-    A failed attempt is audited too. Credential stuffing against an
-    unprotected login is invisible otherwise, and §15.4 already records that
-    this surface has no rate limiting or lockout (item 1.13's remaining half).
+    A failed attempt is audited, and since 30 December 2026 it is also
+    **counted**: `services/login_rate_limit.py` holds two budgets, one keyed
+    by a keyed HMAC of the email and one by the caller address, and locks out
+    for a time-based interval. Item 1.13's remaining half.
+
+    **Every failure returns the same 401 and the same string** -- a wrong
+    password, an unknown account and a locked-out account are
+    indistinguishable from outside, and a locked-out caller gets no
+    `Retry-After`. A distinct response for a lockout would confirm that the
+    account exists and that the guessing was noticed.
+
+    The gate runs **before** the password is verified, so a locked-out caller
+    costs no scrypt.
     """
+    keys = login_rate_limit.check(request, payload.email, rid=rid)
+
     user = authz.authenticate(db, payload.email, payload.password)
     if user is not None:
         user.last_login_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -217,6 +230,7 @@ def login(
         audit.record(db, principal, "auth.login", object_type="user",
                      object_id=user.id, request_id=rid)
         db.commit()
+        login_rate_limit.record_success(keys)
         return LoginResponse(access_token=_issue(user.email, user.role), role=user.role)
 
     if not authz.any_user_exists(db):
@@ -226,16 +240,21 @@ def login(
             audit.record(db, principal, "auth.login", object_type="user",
                          request_id=rid, details={"prototype_account": True})
             db.commit()
+            login_rate_limit.record_success(keys)
             return LoginResponse(
                 access_token=_issue(payload.email, account["role"]),
                 role=account["role"],
             )
 
+    # The existing per-attempt row stays: it is what makes credential
+    # stuffing visible at all, and it is now bounded, because once a lockout
+    # engages `check()` refuses above and this line is never reached.
     audit.record_refusal(
         None, "auth.login_failed", object_type="email", request_id=rid,
         details={"users_exist": authz.any_user_exists(db)},
     )
-    raise HTTPException(status_code=401, detail="Invalid credentials")
+    login_rate_limit.record_failure(keys, rid=rid)
+    raise HTTPException(status_code=401, detail=login_rate_limit.GENERIC_FAILURE)
 
 
 def _constant_equals(expected: str, supplied: str) -> bool:

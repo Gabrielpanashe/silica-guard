@@ -82,6 +82,22 @@ def _reset_lookup_limiter():
 
 
 @pytest.fixture(autouse=True)
+def _reset_login_limiter():
+    """Empty the login limiter between tests, for the same reason.
+
+    More pressing here than for the lookup: the account budget is five
+    failures, so three tests that each post two bad passwords would lock the
+    account for whichever test ran fourth -- and in `enforce` mode, which is
+    this budget's default, that test would fail on a 401 it never asked for.
+    """
+    from services import login_rate_limit
+
+    login_rate_limit.reset()
+    yield
+    login_rate_limit.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_outbound_restrictions(monkeypatch):
     """Clear demonstration messaging settings leaking in from `backend/.env`."""
     for name in ("OUTBOUND_ALLOWLIST", "DEMO_EMAIL_RECIPIENT",
