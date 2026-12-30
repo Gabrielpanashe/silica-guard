@@ -31,13 +31,15 @@ PERMITTED_MODEL_CALLERS = {
         "decision, with a deterministic fallback when the call fails (§4.3 "
         "module 4). This one is permanent."
     ),
-    "services.ai_risk_engine": (
-        "The prototype's classifier. On the classification path today, which "
-        "§9.1 forbids: the deterministic cascade is the tier of record. "
-        "Removed by item 1.9 (docs/IMPLEMENTATION_PLAN.md §7) -- this entry "
-        "is a record of a known defect, not a permission."
-    ),
 }
+
+#: `services.ai_risk_engine` was the second entry here, carrying the note that
+#: it was "a record of a known defect, not a permission". **Item 1.9 is
+#: finished and the module is deleted**, so the entry is gone rather than
+#: marked resolved: a permitted-caller list that names a module which does not
+#: exist is a list nobody can check against the tree.
+#:
+#: `test_the_retired_model_module_is_gone` below is what stops it coming back.
 
 #: Modules that put text in front of a worker: over SMS, over USSD, or on the
 #: handset. None of them may reach a model caller, directly or transitively.
@@ -336,3 +338,55 @@ def test_no_runtime_module_imports_a_dev_only_dependency():
         "ModuleNotFoundError:\n  " + "\n  ".join(offences) +
         f"\ndev-only packages: {sorted(forbidden)}"
     )
+
+
+# ───────────────────────────────────────────── the module stays deleted
+
+def test_the_retired_model_module_is_gone():
+    """Item 1.9's last clause, asserted rather than trusted.
+
+    No router imported `services.ai_risk_engine` for weeks before it was
+    deleted, and four tests already asserted that nothing did -- but the file
+    and its prompt stayed in the tree, so "the model is off the clinical path"
+    was true of the behaviour and not of the repository. A deleted file comes
+    back the moment somebody restores it from git history to reuse a retry
+    loop, and nothing would have objected.
+
+    The prompt matters as much as the module: it carried two prevalence
+    figures absent from the master document's Appendix B, which is why
+    `docs/FIGURES.md` had a row open against it.
+    """
+    for relative in (
+        "services/ai_risk_engine.py",
+        "prompts/risk_engine_prompt.txt",
+        "tests/test_ai_risk_engine.py",
+    ):
+        assert not (BACKEND / relative).exists(), (
+            f"{relative} is back. Item 1.9 retired it from the request path "
+            "and from the tree; the deterministic cascade in "
+            "services/rules_engine.py is the tier of record on every channel."
+        )
+
+
+def test_nothing_imports_the_retired_module():
+    """Belt and braces: the file could be gone while an import of it remains,
+    which would be an ImportError at runtime rather than a quiet regression --
+    but it would be found by whoever is unlucky rather than by CI."""
+    import ast
+
+    offenders = []
+    for path in sorted(BACKEND.rglob("*.py")):
+        if "venv" in path.parts or "__pycache__" in path.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if "ai_risk_engine" in node.module:
+                    offenders.append(path.name)
+            elif isinstance(node, ast.Import):
+                if any("ai_risk_engine" in a.name for a in node.names):
+                    offenders.append(path.name)
+    assert offenders == [], f"these still import the retired module: {offenders}"

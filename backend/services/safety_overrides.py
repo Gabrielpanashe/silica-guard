@@ -2,8 +2,9 @@
 red-flag overrides live in Python code, outside the model call. The model
 can never downgrade a RED."
 
-This is deliberately a separate module from ai_risk_engine.py and is called
-from routers/screening.py *after* assess_risk() returns, regardless of
+This was deliberately a separate module from the retired ai_risk_engine.py
+and was called from routers/screening.py *after* assess_risk() returned,
+regardless of
 whether that result came from a real Gemini call or (in tests) a mock. The
 prompt text in prompts/risk_engine_prompt.txt states the same rule under
 "IMPORTANT SAFETY RULE" for the model's own reasoning, but per SKILL.md
