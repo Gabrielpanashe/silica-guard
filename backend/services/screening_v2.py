@@ -393,7 +393,7 @@ def _queue_facility_alert(db: Session, referral, result, session) -> None:
     notification_outbox.enqueue(
         db,
         kind=notification_outbox.KIND_FACILITY_EMAIL,
-        recipient=notification_outbox.DEMO_RECIPIENT,
+        recipient=notification_outbox.demo_recipient(),
         subject=f"SilicaGuard referral {referral.referral_code} (Level {level})",
         body=rendered["text"],
         idempotency_key=notification_outbox.idempotency_key(
