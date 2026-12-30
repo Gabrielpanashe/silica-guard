@@ -324,26 +324,31 @@ lookup_limiter = Limiter()
 def client_key(request) -> str:
     """A caller identity for the limiter, and **never for anything else.**
 
-    Render terminates TLS at its proxy, so `request.client.host` is the
-    proxy's address and every caller would share one bucket. The first entry
-    of `X-Forwarded-For` is the originating address as that proxy saw it.
+    Delegates to `services/client_address.py`, which is the only place in the
+    repository that interprets a forwarding header. The first version of this
+    function read `X-Forwarded-For` itself and took the **leftmost** entry --
+    the one value in the chain that is entirely caller-controlled. That was
+    wrong in a way that matters more here than almost anywhere: a key an
+    attacker can vary at will is not a limit at all, because a fresh forged
+    value buys a fresh budget on every request.
 
-    **This is spoofable** by anyone who can set the header, which is why it
-    limits requests and is not used for identity, authorisation or anything
-    recorded against a person. A caller who forges it gets a fresh bucket;
-    they still cannot read a referral they do not hold a code for, and the
-    audit log still records the attempt. The limiter raises the cost of
-    enumeration rather than preventing it, and that is what it claims to do.
+    The helper takes `TRUSTED_PROXY_HOPS` entries **from the right** and falls
+    back to the peer address when the chain is missing, too short, or not an
+    IP address. Rightmost-with-one-hop is correct whether Render appends to
+    the header or replaces it, so the undocumented question does not have to
+    be answered to be safe from it.
+
+    It is still not identity. A caller who controls a real address still gets
+    their own bucket, and the limiter raises the cost of enumeration rather
+    than preventing it -- which is what it claims to do. It is never used for
+    authorisation and never recorded against a person.
 
     Returns a stable string, never a telephone number or anything about a
     person, because this value reaches a log line.
     """
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")
-    first = forwarded[0].strip()
-    if first:
-        return f"ip:{first}"
-    client = getattr(request, "client", None)
-    return f"ip:{getattr(client, 'host', None) or 'unknown'}"
+    from services.client_address import client_address
+
+    return f"ip:{client_address(request)}"
 
 
 def enforce(request, action: str) -> str:

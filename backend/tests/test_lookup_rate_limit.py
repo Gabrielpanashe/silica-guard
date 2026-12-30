@@ -188,32 +188,84 @@ def test_the_switch_turns_it_off(limiter, monkeypatch):
 
 # ──────────────────────────────────────── the caller key, and its limits
 
-def test_the_key_prefers_the_forwarded_address():
-    """Render terminates TLS at its proxy, so `request.client.host` is the
-    proxy and every caller would share one bucket."""
-    class _Request:
-        headers = {"x-forwarded-for": "198.51.100.7, 10.0.0.1"}
-        client = type("C", (), {"host": "10.0.0.1"})()
+def _request(forwarded=None, peer="192.0.2.5"):
+    """A request shaped the way the limiter reads one.
 
-    assert rate_limit.client_key(_Request()) == "ip:198.51.100.7"
+    `headers` is a plain dict rather than Starlette's `Headers`, which is why
+    `forwarded_chain()` checks for `getlist` before using it: these fakes do
+    not have one, and the route tests below exercise the real object.
+    """
+    class _Request:
+        headers = {} if forwarded is None else {"x-forwarded-for": forwarded}
+        client = None if peer is None else type("C", (), {"host": peer})()
+
+    return _Request()
+
+
+def test_the_key_is_not_the_leftmost_forwarded_value():
+    """The leftmost entry is the one value in the chain the caller wrote.
+
+    This test replaces one that asserted the opposite. The first version of
+    `client_key()` read the header itself and took `forwarded[0]`, which keys
+    the limiter on a string an attacker chooses -- so a forged value buys a
+    fresh budget on every request and the limit is not a limit. Retuning the
+    expected string would have left a test of the old property passing under
+    the new one, so the property under test changed instead.
+    """
+    key = rate_limit.client_key(_request("198.51.100.7, 10.0.0.1"))
+
+    assert key == "ip:10.0.0.1"
+    assert key != "ip:198.51.100.7"
+
+
+def test_a_forged_leftmost_value_does_not_buy_a_fresh_bucket():
+    """The whole point. Two requests, two different forged prefixes, one
+    bucket -- because only the rightmost entry is infrastructure's."""
+    first = rate_limit.client_key(_request("198.51.100.7, 10.0.0.1"))
+    second = rate_limit.client_key(_request("203.0.113.9, 10.0.0.1"))
+
+    assert first == second == "ip:10.0.0.1"
+
+
+def test_the_key_comes_from_the_single_entry_when_the_proxy_replaces():
+    """Rightmost-with-one-hop is correct whether Render appends to the header
+    or replaces it, which is why the undocumented question does not have to be
+    answered to be safe from it."""
+    assert rate_limit.client_key(_request("198.51.100.7")) == "ip:198.51.100.7"
 
 
 def test_the_key_falls_back_to_the_socket_address():
-    class _Request:
-        headers = {}
-        client = type("C", (), {"host": "192.0.2.5"})()
+    assert rate_limit.client_key(_request(None)) == "ip:192.0.2.5"
 
-    assert rate_limit.client_key(_Request()) == "ip:192.0.2.5"
+
+def test_a_garbage_forwarded_value_falls_back_to_the_peer():
+    """Not an address, so not trusted: either a bug upstream or somebody
+    putting something else into a key that reaches a log line."""
+    assert rate_limit.client_key(_request("not-an-address")) == "ip:192.0.2.5"
+
+
+def test_an_ipv6_forwarded_value_is_unwrapped():
+    assert rate_limit.client_key(_request("[2001:db8::1]:443")) == "ip:2001:db8::1"
 
 
 def test_the_key_survives_a_request_with_no_client():
     """Never raises: a limiter that 500s on an odd request is worse than no
     limiter, given it fails open by design."""
-    class _Request:
-        headers = {}
-        client = None
+    assert rate_limit.client_key(_request(None, peer=None)) == "ip:unknown"
 
-    assert rate_limit.client_key(_Request()) == "ip:unknown"
+
+def test_the_limiter_does_not_read_the_header_itself():
+    """`services/client_address.py` is the only place in the repository that
+    interprets a forwarding header. The orphaned merge that stranded this
+    module also left it parsing the header on its own, so this asserts the
+    delegation rather than only its result."""
+    source = (BACKEND / "services" / "rate_limit.py").read_text(encoding="utf-8")
+
+    assert "from services.client_address import client_address" in source
+    # Precise rather than a sweep for the header name, which appears in the
+    # prose explaining why this module no longer parses it.
+    assert "forwarded[0]" not in source
+    assert 'headers.get("x-forwarded-for")' not in source
 
 
 # ──────────────────────────────────────────────── through the route
