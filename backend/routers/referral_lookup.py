@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,8 @@ from database import format_datetime, get_db
 from db_models import Referral
 from models import ReferralConfirmAttendanceOut, ReferralLookupOut
 from services import audit
+from services import rate_limit
+from services.rate_limit import enforce as _enforce_limit, lookup_limiter
 
 router = APIRouter(prefix="/api", tags=["referral_lookup"])
 
@@ -37,17 +39,42 @@ router = APIRouter(prefix="/api", tags=["referral_lookup"])
 # is deliberate rather than discovered.
 
 
-def _get_referral_by_code(db: Session, code: str, action: str) -> Referral:
+def _get_referral_by_code(db: Session, code: str, action: str, key: str) -> Referral:
     referral = db.scalar(select(Referral).where(Referral.referral_code == code))
     if referral is None:
+        # Enumeration is made of misses, so this is the budget that matters.
+        # A hospital clerk typing a code off an SMS hits almost none; somebody
+        # walking the code space hits almost nothing else.
+        locked = lookup_limiter._safe(lookup_limiter.record_miss, key)
+
         # On its own session and never raising: a 404 has no transaction to
         # join, and failing to log a miss must not turn a clean 404 into a
         # 500.
         audit.record_refusal(
             audit.FACILITY_LOOKUP, action, object_type="referral", object_id=code,
-            details={"reason": "unknown referral code"},
+            details={
+                "reason": "unknown referral code",
+                **({"lockout_started": True} if locked.lockout_started else {}),
+            },
         )
+        # Fires on a MISS, not on a refusal, and never changes the response:
+        # a distributed walk -- many callers, few misses each -- trips no
+        # per-caller budget, and this is the only signal that sees it.
+        rate_limit.note_global_alarm(locked, action)
+
+        if locked.lockout_started and rate_limit.MODE == "enforce":
+            raise HTTPException(
+                status_code=429,
+                # No budget detail: a caller probing the code space is not
+                # told how fast they may probe.
+                detail="Too many attempts. Please wait and try again.",
+                headers={"Retry-After": str(locked.retry_after or 900)},
+            )
         raise HTTPException(status_code=404, detail="Unknown referral code")
+
+    # A caller who mistypes and then succeeds holds real codes, which is the
+    # thing the miss budget is trying to tell apart.
+    lookup_limiter._safe(lookup_limiter.record_hit, key)
     return referral
 
 
@@ -177,8 +204,9 @@ def _lookup_v2(db: Session, referral: Referral) -> ReferralLookupOut:
 
 
 @router.get("/referrals/lookup/{code}", response_model=ReferralLookupOut)
-def lookup_referral(code: str, db: Session = Depends(get_db)):
-    referral = _get_referral_by_code(db, code, "referral.read")
+def lookup_referral(code: str, request: Request, db: Session = Depends(get_db)):
+    key = _enforce_limit(request, "referral.read")
+    referral = _get_referral_by_code(db, code, "referral.read", key)
 
     if referral.result_id is not None:
         out = _lookup_v2(db, referral)
@@ -223,8 +251,9 @@ def lookup_referral(code: str, db: Session = Depends(get_db)):
 
 
 @router.post("/referrals/lookup/{code}/confirm-attendance", response_model=ReferralConfirmAttendanceOut)
-def confirm_attendance(code: str, db: Session = Depends(get_db)):
-    referral = _get_referral_by_code(db, code, "referral.attend")
+def confirm_attendance(code: str, request: Request, db: Session = Depends(get_db)):
+    key = _enforce_limit(request, "referral.attend")
+    referral = _get_referral_by_code(db, code, "referral.attend", key)
     if referral.status in ("attended", "closed"):
         # Recorded as a refusal: a repeat confirmation is how a mistyped code
         # that happens to exist shows up, and this is the one write on this

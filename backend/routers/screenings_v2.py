@@ -31,7 +31,7 @@ queue has to tell "retry this" from "this will never work":
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,8 @@ from models_v2 import (
 )
 from routers.auth import request_id
 from services import audit, crypto, referrals_v2, screening_v2
+from services import rate_limit
+from services.rate_limit import enforce as _enforce_lookup_limit, lookup_limiter
 from services.consent import ConsentMissing
 from services.identity import IdentityError
 from services.referrals_v2 import ReferralError
@@ -281,25 +283,44 @@ def _notification_status(db: Session | None, referral: Referral) -> dict | None:
 
 
 @router.get("/referrals/{referral_code}", response_model=ReferralOut2)
-def get_referral(referral_code: str, db: Session = Depends(get_db)):
+def get_referral(referral_code: str, request: Request, db: Session = Depends(get_db)):
     """What a facility sees when staff key in the code.
 
     Carries `contributing_reasons` — the tier, the condition, whether an
     override fired and which rules — so the facility knows what to look for
     rather than receiving a bare instruction to investigate.
     """
+    # Same exposure as the v1 lookup, same limiter, same bucket -- a caller is
+    # one caller whichever surface they walk, and limiting only v1 would have
+    # left the door open on the route the dashboard's lookup page moves to.
+    key = _enforce_lookup_limit(request, "referral.read")
+
     code = referral_code.upper()
     referral = db.scalar(select(Referral).where(Referral.referral_code == code))
     if referral is None:
+        locked = lookup_limiter._safe(lookup_limiter.record_miss, key)
         # Recorded as a refusal on its own session: unauthenticated, a
-        # six-character code space, and rate limiting is Phase Two, so until
-        # it exists the log is what makes a walk through that space visible.
-        # See `routers/referral_lookup.py` for the reasoning in full.
+        # six-character code space, and the log is what makes a walk through
+        # that space visible. See `routers/referral_lookup.py` for the
+        # reasoning in full, and `services/rate_limit.py` for the budgets.
         audit.record_refusal(
             audit.FACILITY_LOOKUP, "referral.read", object_type="referral",
-            object_id=code, details={"reason": "unknown referral code"},
+            object_id=code,
+            details={
+                "reason": "unknown referral code",
+                **({"lockout_started": True} if locked.lockout_started else {}),
+            },
         )
+        rate_limit.note_global_alarm(locked, "referral.read")
+
+        if locked.lockout_started and rate_limit.MODE == "enforce":
+            raise HTTPException(
+                status_code=429,
+                detail="Too many attempts. Please wait and try again.",
+                headers={"Retry-After": str(locked.retry_after or 900)},
+            )
         raise HTTPException(status_code=404, detail="No referral with that code")
+    lookup_limiter._safe(lookup_limiter.record_hit, key)
     out = _referral_out(referral, db)
     audit.record(
         db, audit.FACILITY_LOOKUP, "referral.read",
@@ -313,7 +334,8 @@ def get_referral(referral_code: str, db: Session = Depends(get_db)):
 
 @router.post("/referrals/{referral_code}/close", response_model=ReferralOut2)
 def close_referral(
-    referral_code: str, payload: ReferralCloseIn, db: Session = Depends(get_db)
+    referral_code: str, payload: ReferralCloseIn, request: Request,
+    db: Session = Depends(get_db)
 ):
     """Close a referral with what actually happened.
 
@@ -327,6 +349,7 @@ def close_referral(
     from, which is the one asset the pilot generates that nobody else in the
     country holds.
     """
+    key = _enforce_lookup_limit(request, "referral.close")
     try:
         referral = referrals_v2.close_with_outcome(
             db,
@@ -337,11 +360,33 @@ def close_referral(
         )
     except ReferralError as exc:
         status = 404 if "no referral" in str(exc) else 400
+        # Only an unknown CODE is a miss. A rejected outcome means the caller
+        # held a real code and sent a bad value -- a different mistake, and
+        # charging it to the enumeration budget would lock out a facility for
+        # getting the vocabulary wrong.
+        locked = (
+            lookup_limiter._safe(lookup_limiter.record_miss, key) if status == 404
+            else lookup_limiter._safe(lookup_limiter.record_hit, key) or None
+        )
         audit.record_refusal(
             audit.FACILITY_LOOKUP, "referral.close", object_type="referral",
             object_id=referral_code.upper(),
-            details={"reason": "unknown code" if status == 404 else "rejected outcome"},
+            details={
+                "reason": "unknown code" if status == 404 else "rejected outcome",
+                **({"lockout_started": True}
+                   if locked is not None and locked.lockout_started else {}),
+            },
         )
+        if locked is not None:
+            rate_limit.note_global_alarm(locked, "referral.close")
+
+        if (locked is not None and locked.lockout_started
+                and rate_limit.MODE == "enforce"):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many attempts. Please wait and try again.",
+                headers={"Retry-After": str(locked.retry_after or 900)},
+            )
         raise HTTPException(status_code=status, detail=str(exc))
     # In the same transaction as the close it records. §10.4's structured
     # outcome is the pilot's labelled dataset, and an unauthenticated route

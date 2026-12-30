@@ -64,6 +64,24 @@ from services import email_notifications, notifications  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _reset_lookup_limiter():
+    """Empty the referral-lookup limiter between tests.
+
+    It is module-level state shared by every test that touches
+    `/api/referrals/lookup/{code}` or `/api/v2/referrals/{code}`. Without this
+    the budgets carry across tests, so a file that makes a dozen lookups makes
+    the next file fail -- and which file fails depends on collection order.
+    That is the same class of defect as the suite reading `backend/.env`:
+    a result that depends on something other than the code under test.
+    """
+    from services.rate_limit import lookup_limiter
+
+    lookup_limiter.reset()
+    yield
+    lookup_limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_outbound_restrictions(monkeypatch):
     """Clear demonstration messaging settings leaking in from `backend/.env`."""
     for name in ("OUTBOUND_ALLOWLIST", "DEMO_EMAIL_RECIPIENT",
