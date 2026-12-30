@@ -3,7 +3,7 @@
 attendance data, identifies site-level risk clustering, and produces a
 short plain-language narrative for the dashboard."
 
-Follows services/ai_risk_engine.py's exact pattern (own lazily-constructed
+Follows the pattern the retired services/ai_risk_engine.py used (own lazily-constructed
 genai.Client, prompt loaded once at import time, same model). Unlike the
 risk engine, this is *not* JSON output — the whole response is the
 narrative text, since there's nothing structured to extract.
@@ -28,7 +28,7 @@ from google.genai import types
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "population_narrative_prompt.txt"
 SYSTEM_PROMPT = PROMPT_PATH.read_text(encoding="utf-8")
 
-# 23 August 2026 — same fix as services/ai_risk_engine.py's MODEL, same
+# 23 August 2026 — the same fix the retired ai_risk_engine.py's MODEL had, same
 # reasoning (see that file's comment for the full investigation):
 # "gemini-flash-latest" is a moving alias that had drifted onto an
 # unstable, freshly-released model generation. Pinned to the same tested,
