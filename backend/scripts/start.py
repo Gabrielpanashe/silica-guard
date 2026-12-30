@@ -95,7 +95,25 @@ def main() -> None:
     logger.info("Starting uvicorn on port %s", port)
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=int(port))
+    # **`proxy_headers=False` is deliberate and was a real defect to fix.**
+    #
+    # uvicorn defaults it to True, and its ProxyHeadersMiddleware resolves a
+    # trust list from `os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1")`.
+    # Render documents `FORWARDED_ALLOW_IPS=*` as a default environment
+    # variable for Python services, and with `*` uvicorn's `always_trust` is
+    # true and `get_trusted_client_address()` returns the **leftmost**
+    # `X-Forwarded-For` entry -- whatever the caller put there. So
+    # `request.client.host` on production was the attacker-controlled value,
+    # which is no basis for a rate-limit key. Without that variable the trust
+    # list is `127.0.0.1`, Render's proxy is not that, the middleware does
+    # nothing, and `request.client.host` is the PROXY's address -- identical
+    # for every caller. Both readings are wrong.
+    #
+    # With this False, `scope["client"]` stays the real socket peer and
+    # `services/client_address.py` is the only thing that interprets the
+    # header -- from the RIGHT, where infrastructure appends, rather than from
+    # the left, where a caller writes.
+    uvicorn.run("main:app", host="0.0.0.0", port=int(port), proxy_headers=False)
 
 
 if __name__ == "__main__":

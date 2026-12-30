@@ -73,14 +73,21 @@ def test_main_still_starts_uvicorn_when_the_database_is_unreachable(monkeypatch)
 
     class _FakeUvicorn:
         @staticmethod
-        def run(app, host, port):
-            started.update(app=app, host=host, port=port)
+        def run(app, host, port, proxy_headers=True):
+            started.update(app=app, host=host, port=port,
+                           proxy_headers=proxy_headers)
 
     monkeypatch.setitem(sys.modules, "uvicorn", _FakeUvicorn)
     monkeypatch.setenv("PORT", "10000")
 
     start.main()
-    assert started == {"app": "main:app", "host": "0.0.0.0", "port": 10000}
+    assert started == {
+        "app": "main:app", "host": "0.0.0.0", "port": 10000,
+        # Not incidental: uvicorn must not rewrite the client address from the
+        # caller-controlled leftmost X-Forwarded-For entry. Asserted in full
+        # rather than by subset, so dropping the argument fails here too.
+        "proxy_headers": False,
+    }
 
 
 # --------------------------------------------------- the migration is broken
@@ -176,9 +183,49 @@ def test_the_port_defaults_when_render_does_not_set_one(monkeypatch):
 
     class _FakeUvicorn:
         @staticmethod
-        def run(app, host, port):
+        def run(app, host, port, proxy_headers=True):
             seen["port"] = port
 
     monkeypatch.setitem(sys.modules, "uvicorn", _FakeUvicorn)
     start.main()
     assert seen["port"] == 8000
+
+
+# ───────────────────────────── uvicorn must not interpret the header
+
+def test_uvicorn_is_started_with_proxy_headers_off(monkeypatch):
+    """**The caller address is ours to derive, not uvicorn's.**
+
+    uvicorn defaults `proxy_headers` to True, and its middleware resolves a
+    trust list from `FORWARDED_ALLOW_IPS`, which Render documents as `*` for
+    Python services. With `*`, uvicorn returns the **leftmost**
+    `X-Forwarded-For` entry -- whatever the caller sent -- as
+    `request.client.host`. Without it the trust list is `127.0.0.1`, Render's
+    proxy is not that, and `request.client.host` is the proxy's address,
+    identical for every caller.
+
+    Either reading is wrong for a rate-limit key, and which one applies
+    depends on an environment variable set by the platform. So uvicorn is told
+    not to touch it, and `services/client_address.py` does the work from the
+    RIGHT of the chain.
+
+    Asserted rather than commented, because a later edit that drops the
+    argument would silently restore the leftmost value on production.
+    """
+    from alembic import command
+
+    monkeypatch.setattr(command, "upgrade", lambda *a, **k: None)
+    started = {}
+
+    class _FakeUvicorn:
+        @staticmethod
+        def run(app, host, port, proxy_headers=True):
+            started.update(proxy_headers=proxy_headers)
+
+    monkeypatch.setitem(sys.modules, "uvicorn", _FakeUvicorn)
+    start.main()
+
+    assert started["proxy_headers"] is False, (
+        "uvicorn would rewrite request.client.host from the caller-controlled "
+        "leftmost X-Forwarded-For entry"
+    )
