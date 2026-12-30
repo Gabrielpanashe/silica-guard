@@ -478,3 +478,23 @@ def test_list_screenings_respects_limit(client):
         "/api/screenings", params={"limit": 2}, headers={"Authorization": f"Bearer {token}"}
     ).json()
     assert len(body) == 2
+
+
+def test_list_referrals_survives_a_v2_referral_with_no_miner_or_screening(client):
+    """GET /api/referrals 500'd on a referral keyed to a result (miner and
+    screening both NULL) -- the dashboard showed "Failed to fetch"."""
+    import database
+    from tests.test_referral_lookup_v2 import _v1_referral, _v2_referral
+
+    db = next(client.app.dependency_overrides[database.get_db]())
+    _v2_referral(db, tier="RED", code="SG-DSH2", site="Globe & Phoenix")
+    _v1_referral(db, code="SG-DSH1")
+
+    token = _login(client)
+    resp = client.get("/api/referrals", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    by_code = {r["referral_code"]: r for r in resp.json()}
+    assert by_code["SG-DSH2"]["tier"] == "RED"
+    assert by_code["SG-DSH2"]["miner_name"] == "LOOKUP1"  # participant code, not a name
+    assert by_code["SG-DSH2"]["mine_site"] == "Globe & Phoenix"
+    assert by_code["SG-DSH1"]["miner_name"] == "Tendai Moyo"

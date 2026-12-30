@@ -7,7 +7,17 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from database import format_datetime, get_db
-from db_models import Facility, Miner, OutreachVisit, Referral, Screening
+from db_models import (
+    Facility,
+    Miner,
+    OutreachVisit,
+    Person,
+    Referral,
+    Screening,
+    ScreeningResult,
+    ScreeningSession,
+    Site,
+)
 from models import (
     DashboardTodayOut,
     MinerSummary,
@@ -68,19 +78,43 @@ def _avg_rescreen_interval_days(db: Session) -> Optional[float]:
     return round(sum(gaps_days) / len(gaps_days), 1)
 
 
-def _referral_to_out(referral: Referral) -> ReferralOut:
+def _referral_to_out(referral: Referral, db: Session) -> ReferralOut:
+    """v1 referrals hang off a miner and a screening. v2 referrals are keyed
+    to a result and a person and have neither (`miner_id`/`screening_id` are
+    NULL), so dereferencing `referral.miner` 500'd the whole list. The v2
+    branch labels the row with the participant code, never the decrypted name:
+    this route is not the audited, role-scoped path for reading identity."""
+    miner_name, mine_site, tier = None, None, None
+    if referral.miner is not None:
+        miner_name, mine_site = referral.miner.name, referral.miner.mine_site
+    if referral.screening is not None:
+        tier = referral.screening.tier
+    if referral.result_id is not None and (miner_name is None or tier is None):
+        result = db.get(ScreeningResult, referral.result_id)
+        if result is not None:
+            tier = tier or result.tier
+            session = db.get(ScreeningSession, result.session_id)
+            if session is not None:
+                if mine_site is None:
+                    mine_site = session.site_text
+                    if mine_site is None and session.site_id is not None:
+                        site_row = db.get(Site, session.site_id)
+                        mine_site = site_row.name if site_row else None
+                if miner_name is None:
+                    person = db.get(Person, session.person_id)
+                    miner_name = person.participant_code if person else None
     return ReferralOut(
         id=referral.id,
-        miner_name=referral.miner.name,
-        mine_site=referral.miner.mine_site,
-        tier=referral.screening.tier,
+        miner_name=miner_name or "Unknown",
+        mine_site=mine_site,
+        tier=tier or "UNKNOWN",
         status=referral.status,
         deadline=format_datetime(referral.deadline),
         pre_alert_sent=bool(referral.pre_alert_sent),
         facility_id=referral.facility_id,
         facility_name=referral.facility.name if referral.facility else None,
         referral_code=referral.referral_code,
-        reminder_stage=referral.reminder_stage,
+        reminder_stage=referral.reminder_stage or 0,
         attended_at=format_datetime(referral.attended_at),
         closed_at=format_datetime(referral.closed_at),
         created_at=format_datetime(referral.created_at),
@@ -284,7 +318,7 @@ def dashboard_week(db: Session = Depends(get_db), user: dict = Depends(get_curre
 @router.get("/referrals", response_model=list[ReferralOut])
 def list_referrals(db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
     referrals = db.scalars(select(Referral).order_by(Referral.created_at.desc())).all()
-    return [_referral_to_out(r) for r in referrals]
+    return [_referral_to_out(r, db) for r in referrals]
 
 
 @router.patch("/referrals/{referral_id}", response_model=ReferralOut)
@@ -311,7 +345,7 @@ def update_referral_status(
         referral.closed_at = _utcnow()
     db.commit()
     db.refresh(referral)
-    return _referral_to_out(referral)
+    return _referral_to_out(referral, db)
 
 
 @router.post("/referrals/notify-email", response_model=ReferralNotifyOut)
