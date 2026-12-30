@@ -138,6 +138,30 @@ def snapshot() -> dict[str, object]:
     }
 
 
+@dataclass(frozen=True)
+class Budgets:
+    """One set of numbers for one `Limiter`.
+
+    **`None` means "read the module global at call time", and that is load
+    bearing rather than lazy.** The lookup limiter's tests monkeypatch
+    `rate_limit.MAX_ATTEMPTS`, `rate_limit.ENABLED` and the rest *after* the
+    fixture has constructed the limiter. Capturing the numbers in
+    `__init__` would make every one of those patches silently do nothing --
+    the tests would still pass, against the unpatched defaults, which is worse
+    than failing. Resolving per call keeps that behaviour exactly as it was.
+
+    A second limiter (the login surface) pins its own numbers instead, because
+    its budgets have nothing to do with a facility's lookup traffic.
+    """
+
+    max_attempts: int | None = None
+    attempt_window: int | None = None
+    max_misses: int | None = None
+    miss_window: int | None = None
+    lockout_seconds: int | None = None
+    enabled: bool | None = None
+
+
 @dataclass
 class Decision:
     """What the caller may do, and what the route should log."""
@@ -174,7 +198,31 @@ class Limiter:
     bucket at once.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        budgets: "Budgets | None" = None,
+        counters: dict[str, int] | None = None,
+        global_alarm: bool = True,
+        label: str = "referral-lookup",
+    ) -> None:
+        #: Which numbers this instance uses. See `Budgets`.
+        self._budgets = budgets or Budgets()
+        #: Where this instance's counters live. The lookup limiter is handed
+        #: the module-level dict so `/api/health` keeps reporting the same
+        #: keys; another surface gets its own, because one surface's lockouts
+        #: must not be read as another's.
+        self.counters = counters if counters is not None else {
+            "limiter_failures": 0,
+            "lockouts_started": 0,
+            "requests_refused": 0,
+            "global_miss_alarms": 0,
+        }
+        #: The cross-caller alarm is the lookup's. A surface that does not
+        #: want it says so rather than inheriting it by accident.
+        self._global_alarm_enabled = global_alarm
+        #: What a log line from this instance calls itself.
+        self._label = label
         self._buckets: dict[str, _Bucket] = {}
         self._lock = threading.Lock()
         #: Misses across every caller, for the global alarm.
@@ -184,6 +232,37 @@ class Limiter:
         self._global_alarm_until: float = 0.0
 
     # ── internals ──────────────────────────────────────────────────────
+    #: Each of these returns this instance's number, or the module global when
+    #: the instance did not pin one. See `Budgets` for why it is per call.
+    @property
+    def _enabled(self) -> bool:
+        return ENABLED if self._budgets.enabled is None else self._budgets.enabled
+
+    @property
+    def _max_attempts(self) -> int:
+        v = self._budgets.max_attempts
+        return MAX_ATTEMPTS if v is None else v
+
+    @property
+    def _attempt_window(self) -> int:
+        v = self._budgets.attempt_window
+        return ATTEMPT_WINDOW_SECONDS if v is None else v
+
+    @property
+    def _max_misses(self) -> int:
+        v = self._budgets.max_misses
+        return MAX_MISSES if v is None else v
+
+    @property
+    def _miss_window(self) -> int:
+        v = self._budgets.miss_window
+        return MISS_WINDOW_SECONDS if v is None else v
+
+    @property
+    def _lockout_seconds(self) -> int:
+        v = self._budgets.lockout_seconds
+        return LOCKOUT_SECONDS if v is None else v
+
     @staticmethod
     def _prune(stamps: list[float], now: float, window: int) -> None:
         cutoff = now - window
@@ -200,7 +279,7 @@ class Limiter:
     # ── the three calls a route makes ─────────────────────────────────
     def check(self, key: str, *, now: float | None = None) -> Decision:
         """Before handling the request."""
-        if not ENABLED:
+        if not self._enabled:
             return Decision(allowed=True)
         now = time.monotonic() if now is None else now
         with self._lock:
@@ -215,15 +294,43 @@ class Limiter:
                     suppressed=bucket.suppressed,
                 )
 
-            self._prune(bucket.attempts, now, ATTEMPT_WINDOW_SECONDS)
-            if len(bucket.attempts) >= MAX_ATTEMPTS:
+            self._prune(bucket.attempts, now, self._attempt_window)
+            if len(bucket.attempts) >= self._max_attempts:
                 return Decision(
                     allowed=False,
-                    retry_after=int(bucket.attempts[0] + ATTEMPT_WINDOW_SECONDS - now) + 1,
+                    retry_after=int(bucket.attempts[0] + self._attempt_window - now) + 1,
                     reason="attempt_rate",
                 )
 
             bucket.attempts.append(now)
+            return Decision(allowed=True)
+
+    def locked(self, key: str, *, now: float | None = None) -> Decision:
+        """Whether this key is locked out, **without recording an attempt.**
+
+        `check()` appends to the attempt window, which is right for a key that
+        is an address and wrong for a key that is an account: a ceiling on
+        requests *naming* an account would let anybody lock that account out
+        without guessing at a password at all. The login limiter's account
+        budget therefore counts failures and nothing else, and reads its
+        lockout state through here.
+
+        Still increments `suppressed`, because that is what puts the scale of
+        a refused run on the one audit row rather than on a row each.
+        """
+        if not self._enabled:
+            return Decision(allowed=True)
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            bucket = self._bucket(key)
+            if bucket.locked_until > now:
+                bucket.suppressed += 1
+                return Decision(
+                    allowed=False,
+                    retry_after=int(bucket.locked_until - now) + 1,
+                    reason="locked_out",
+                    suppressed=bucket.suppressed,
+                )
             return Decision(allowed=True)
 
     def _safe(self, fn, *args, **kwargs):
@@ -236,28 +343,28 @@ class Limiter:
         try:
             return fn(*args, **kwargs)
         except Exception:
-            logger.exception("referral-lookup limiter failed; allowing the request")
+            logger.exception("%s limiter failed; allowing the request", self._label)
             return Decision(allowed=True)
 
     def record_miss(self, key: str, *, now: float | None = None) -> Decision:
         """After a lookup found nothing. Returns the lockout decision, so the
         route knows whether to write the one audit row."""
-        if not ENABLED:
+        if not self._enabled:
             return Decision(allowed=True)
         now = time.monotonic() if now is None else now
         with self._lock:
             bucket = self._bucket(key)
-            self._prune(bucket.misses, now, MISS_WINDOW_SECONDS)
+            self._prune(bucket.misses, now, self._miss_window)
             bucket.misses.append(now)
             global_alarm = self._note_global_miss(now)
 
-            if len(bucket.misses) >= MAX_MISSES and bucket.locked_until <= now:
-                bucket.locked_until = now + LOCKOUT_SECONDS
+            if len(bucket.misses) >= self._max_misses and bucket.locked_until <= now:
+                bucket.locked_until = now + self._lockout_seconds
                 bucket.suppressed = 0
-                counters["lockouts_started"] += 1
+                self.counters["lockouts_started"] += 1
                 return Decision(
                     allowed=False,
-                    retry_after=LOCKOUT_SECONDS,
+                    retry_after=self._lockout_seconds,
                     reason="miss_lockout",
                     lockout_started=True,
                     global_alarm=global_alarm,
@@ -273,6 +380,8 @@ class Limiter:
         blocked would let one attacker deny the lookup to every hospital,
         which is a worse outcome than the enumeration it would prevent.
         """
+        if not self._global_alarm_enabled:
+            return False
         self._prune(self._global_misses, now, GLOBAL_MISS_WINDOW_SECONDS)
         self._global_misses.append(now)
         if len(self._global_misses) < GLOBAL_MISS_THRESHOLD:
@@ -280,7 +389,7 @@ class Limiter:
         if self._global_alarm_until > now:
             return False                       # already alarmed this window
         self._global_alarm_until = now + GLOBAL_MISS_WINDOW_SECONDS
-        counters["global_miss_alarms"] += 1
+        self.counters["global_miss_alarms"] += 1
         return True
 
     def global_miss_count(self, *, now: float | None = None) -> int:
@@ -298,7 +407,7 @@ class Limiter:
         real codes, and holding real codes is the thing the miss budget is
         trying to distinguish.
         """
-        if not ENABLED:
+        if not self._enabled:
             return
         with self._lock:
             self._bucket(key).misses.clear()
@@ -309,16 +418,18 @@ class Limiter:
             self._buckets.clear()
             self._global_misses.clear()
             self._global_alarm_until = 0.0
-        for name in counters:
-            counters[name] = 0
+        for name in self.counters:
+            self.counters[name] = 0
 
     def forget(self, key: str) -> None:
         with self._lock:
             self._buckets.pop(key, None)
 
 
-#: The one instance the routes use.
-lookup_limiter = Limiter()
+#: The referral-lookup instance. Handed the module-level `counters` dict so
+#: `GET /api/health` keeps reporting exactly the keys it reported before this
+#: class became reusable.
+lookup_limiter = Limiter(counters=counters, label="referral-lookup")
 
 
 def client_key(request) -> str:

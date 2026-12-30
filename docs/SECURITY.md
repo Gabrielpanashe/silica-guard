@@ -139,7 +139,7 @@ Two things are recorded in both places on a merge, because they are different fa
 
 **Whether aggregates should also be narrowed by district is left open**, deliberately: the district coordinator role declares a district scope that no aggregate route applies, and the master document does not require one, since an aggregate names nobody. A test asserts the current behaviour so that narrowing it later is a deliberate change rather than a drift. **This needs the team's decision, not a pull request.**
 
-**Planned**: the dashboard exercises only the prototype roles until the Week 22 rebuild, so the negative tests are what protect the boundary in the meantime (`docs/IMPLEMENTATION_PLAN.md` §12 item 13). The v1 Bearer routes still use the plain token dependency rather than a capability, and move across with the adapter (item 1.11). Rate limiting and lockout on the **public lookup** are built (30 December 2026); **the login still has neither**, and that is now the louder gap of the two — `POST /api/auth/login` records `auth.login_failed` and does not throttle.
+**Planned**: the dashboard exercises only the prototype roles until the Week 22 rebuild, so the negative tests are what protect the boundary in the meantime (`docs/IMPLEMENTATION_PLAN.md` §12 item 13). The v1 Bearer routes still use the plain token dependency rather than a capability, and move across with the adapter (item 1.11). Rate limiting and lockout on the **public lookup** and on **`POST /api/auth/login`** are both built (30 December 2026) — see below for each.
 
 **Built 2 November 2026 — the four unauthenticated referral-code routes are audited.** `GET /api/referrals/lookup/{code}`, `POST /api/referrals/lookup/{code}/confirm-attendance`, `GET /api/v2/referrals/{code}` and `POST /api/v2/referrals/{code}/close` were the only clinical surfaces escaping §16.3's audit, and they escape it from the most exposed position in the system: no login, by design, because hospital staff have no dashboard account. Each records a row on a hit and an `allowed=False` row on a miss or a refused write.
 
@@ -162,6 +162,66 @@ Three decisions in it:
 **Two limits remain, and the first has a hard deadline.**
 
 **The state is in memory, so every limit is per-instance and a restart or a free-tier sleep clears it.** That is acceptable today because there is exactly one instance, which makes per-instance and per-deployment the same thing. **It stops being acceptable the moment staging or production runs more than one instance**: each instance would hold its own budget, so the effective limit multiplies by the instance count and a lockout on one does not apply to the others. **This must be revisited before any environment scales past a single instance** — item C6 creates staging, and whoever sets its instance count owns this. A shared store is the fix; by then there is a staging environment to test one in. And the caller key is an address, which bounds what the limiter can claim. It comes from `services/client_address.py` — the **rightmost** `TRUSTED_PROXY_HOPS` entry of `X-Forwarded-For`, which Render's proxy sets and a caller cannot choose. **The first version of the limiter took the leftmost entry instead** (corrected 30 December 2026, PR #86), which a caller *can* choose, and which therefore bought a fresh budget per request. Even now it limits rather than prevents: somebody with addresses to spend gets a bucket per address. It is never used for identity or authorisation, never recorded against a person, and every attempt is still logged.
+
+### Login — built 30 December 2026
+
+`POST /api/auth/login` had no rate limit and no lockout: an unauthenticated,
+unlimited guessing surface against credentials. `backend/services/login_rate_limit.py`
+is the control. It shares the sliding-window arithmetic with the lookup limiter
+and **nothing else** — the policies are opposites and live in separate modules
+so that neither file's docstring claims a property the other's code has.
+
+- **Two budgets, two attacks.** Keyed by **account** (a keyed, domain-separated
+  HMAC of the normalised email, under `IDENTITY_HMAC_KEY`, purpose
+  `login_email`) it catches brute force against one account from anywhere.
+  Keyed by **caller address** it catches a spray — one guess against each of
+  many accounts — which trips no single account's budget at all. Neither sees
+  the other's attack, which is why the budgets are separate numbers.
+- **The email is never stored, logged or compared in the clear**, and the
+  account key is never joined to a person, never written to `persons` and
+  never a matching key. `crypto.PURPOSES` says so beside the value.
+- **Every failure is identical from outside.** A wrong password, an unknown
+  account and a locked-out account return the same `401` and the same string,
+  and a locked-out caller gets **no `Retry-After`** — deliberately unlike the
+  lookup's `429`, which would confirm the account exists and that the guessing
+  was noticed. The cost: a legitimate locked-out user cannot be told why.
+- **Time based only.** A lockout expires; nothing here disables an account and
+  no administrator unlocks anything. The residual attack is that somebody who
+  knows an email can burn its budget and lock it for `LOGIN_LOCKOUT_SECONDS` —
+  inherent to keying by account, mitigated by keeping the window to fifteen
+  minutes. A day would be a weapon.
+- **It fails closed: a limiter fault refuses with `503`.** The opposite of the
+  lookup, for the opposite reason. There is no clinical data behind this route,
+  only credentials, and a sign-in box that is briefly unavailable is
+  recoverable in a way a guessed administrator password is not. A *recording*
+  fault, after the caller has already been judged, still returns the `401`.
+- **`IDENTITY_HMAC_KEY` is now required for login**, which it was not before.
+  A server missing it refuses every sign-in. `GET /api/health` reports
+  `identity_keys` so that is visible before a demonstration rather than at the
+  sign-in box. `_signing_key()` already behaved this way for `SECRET_KEY`.
+- **The audit write is bounded.** `auth.login_failed` still records each
+  evaluated failure — it is what makes stuffing visible — and stops once a
+  lockout engages, because the gate refuses before the credentials are read.
+  **One `auth.login_locked_out` row per lockout, never one per attempt.**
+- **The account budget enforces; the address budget observes.** Two modes
+  rather than one, and reasoned rather than inherited: the account budget
+  touches no address, so the unverified `TRUSTED_PROXY_HOPS` hop count cannot
+  affect it. The address budget is keyed by that address, and if an unexpected
+  layer sits in front of Render every caller keys to the same bucket and
+  enforcement would lock the whole team out of the dashboard at once.
+  `tools/xff_probe/` settles it; `LOGIN_ADDRESS_RATE_LIMIT_MODE=enforce` turns
+  it on afterwards.
+
+**Named rather than built: there is no cross-account alarm.** The lookup
+limiter has one because a distributed walk of the code space trips no
+per-caller budget. The same shape exists here — one guess against each of ten
+thousand accounts from ten thousand addresses — and **this module does not see
+it.** It was not asked for and is not built; it is the obvious next addition
+if sign-in abuse is ever observed.
+
+**And the per-instance limitation above applies to this surface too**, with the
+same deadline: the login budgets are in memory, so more than one instance
+multiplies the effective limit.
 
 ## De-identification and analysis — Planned
 
