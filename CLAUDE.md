@@ -32,9 +32,25 @@ An occupational lung health screening and referral system for Zimbabwe's artisan
 
 ## Where we are
 
-**Phase Zero — Foundation**, week one beginning Monday 21 September 2026. The Healthathon prototype (won, August 2026) is a working system that has never touched a real patient. The database holds only demonstration data, no consent has been taken, nothing is under a data-protection obligation. **This is the last moment when the expensive decisions are still cheap** — the roadmap does the irreversible things first (`ARCHITECTURE.md`, the five decisions) and defers everything reversible. No feature work until those five are addressed.
+**Phase One — Core rebuild, largely built. Not piloted, and not pilot-ready.** Updated 30 December 2026; the September text this replaces had gone three months stale and contradicted `docs/IMPLEMENTATION_PLAN.md`, where most of items 1.1 to 1.16 already read Built.
 
-Three things start immediately regardless of phase because their lead times are longest: the USSD shortcode process, the ethics submission preparation, and the founders agreement with company registration. **Gabriel is on the critical path** — the instrument gates the ethics submission, which gates the pilot.
+What is true today:
+
+- **SILICA-ASM v1.1 is approved and live.** Version 2 of the instrument, ten questions, loaded by `0013_load_silica_asm_v2`. `instrument_store.read_active()` serves the highest approved version, so it became live the moment that migration ran. Its approval record names Gabriel Musemani and states, in the same field, that the team lead recorded it on a signed clinical summary and a verbal approval rather than Gabriel entering it himself. **PR #66 carries no review and no comment**, so the repository holds no sign-off from him on the pull request, which is where `CONTRIBUTING.md` says it belongs.
+- **Production carries demonstration content, deliberately, and `scripts/pilot_readiness.py` reports NOT READY because of it.** 65 messages and the CORE consent text, English only; the Shona and Ndebele fields hold the English labelled as awaiting translation. That check fails while any of it exists, in any database. Issue #73 tracks replacing it. **No real screening may be taken until that check exits zero.**
+- **SMS is the Africa's Talking sandbox.** `AT_USERNAME=sandbox` on the production service. A sandbox send to an unregistered number returns `201 Created` and never arrives, so "the referral SMS was sent" means the gateway acknowledged it, not that a handset received it.
+- **Free-tier hosting, and still no staging.** One Render service is production and the demonstration target; the first request after an idle period can return nothing at all. `render.yaml` governs nothing — the service was created through the REST API and never Blueprint-synced, so environment variables and the start command are set on the service. Item 0.5 remains unbuilt.
+- **The Ministry presentation on 11 December went well, and the written requirements went to the Ministry on 24 December** (team lead's report; no artefact of either is in this repository).
+
+What is **not** done, and gates the pilot:
+
+- The words (item 1.6b). None of `tier_messages.py`, `advice_engine.py`, `explanation_shona.py`, `education_messages.py` or `notifications.py` imports `content_store`; every patient-facing string is still hardcoded.
+- Worker-facing messaging on v2. The facility email goes out over the durable outbox; nothing reaches a worker, and `screening_v2` says so in `not_sent_reason`.
+- Rate limiting and lockout on the public referral lookup. The audit log is the only control, and an unauthenticated caller can add a row to it per attempt.
+- USSD v2 is off (`USSD_V2_ENABLED` is not set on production), so the shortcode path still runs the prototype classifier.
+- `drop_v1` and the retirement of `ai_risk_engine.py` from the tree. No router imports it, and four tests assert that nothing does, but the module and its prompt still exist — and the prompt still holds the two unverified figures `docs/FIGURES.md` flags.
+
+Three things still run on their own lead times: the USSD shortcode process, the ethics submission, and the founders agreement with company registration. **Gabriel remains on the critical path** — the instrument's citations are all `TODO-CLINICAL`, the wording is unwritten, and both gate the ethics submission, which gates the pilot.
 
 ## Rules that are not negotiable
 
