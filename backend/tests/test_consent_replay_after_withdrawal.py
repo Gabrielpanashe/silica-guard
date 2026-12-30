@@ -351,3 +351,321 @@ def test_a_queued_grant_with_no_decision_time_is_refused(client):
     db.rollback()
     assert consent.granted(db, person_id, PERMISSION) is False
     db.close()
+
+
+# ═════════════════════════════ a phone's clock never decides this ═════
+
+def test_a_fast_phone_clock_cannot_restore_a_withdrawn_permission(client):
+    """**The hole the first version of this rule had.**
+
+    A grant queued BEFORE a withdrawal, stamped by a phone whose clock runs
+    ahead, arrives with `decided_at` LATER than the withdrawal. The first rule
+    compared the two and honoured the grant -- reintroducing the exact defect
+    the column was added for, through a client clock instead of server time.
+
+    `decided_at` is now recorded and never used to permit. A marked replay is
+    refused whatever it says.
+    """
+    from datetime import timedelta
+
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    withdrawn = consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(
+            db, person_id, PERMISSION, True, consent_text_id=text_id,
+            client_consent_uuid="phone-fast-clock",
+            # Two hours AHEAD of the withdrawal: a clock running fast.
+            decided_at=withdrawn.withdrawn_at + timedelta(hours=2),
+            is_replay=True,
+        )
+    db.rollback()
+
+    assert consent.granted(db, person_id, PERMISSION) is False, (
+        "a fast clock restored a withdrawn permission"
+    )
+    db.close()
+
+
+def test_a_slow_phone_clock_also_fails_safe(client):
+    """A clock running behind produces a `decided_at` before the withdrawal,
+    which is refused too. Over-refusal costs one re-ask; a permission that
+    returns by itself costs the thing consent is for."""
+    from datetime import timedelta
+
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    withdrawn = consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(
+            db, person_id, PERMISSION, True, consent_text_id=text_id,
+            client_consent_uuid="phone-slow-clock",
+            decided_at=withdrawn.withdrawn_at - timedelta(hours=6),
+        )
+    db.rollback()
+    assert consent.granted(db, person_id, PERMISSION) is False
+    db.close()
+
+
+def test_a_skewed_clock_is_recorded_in_the_audit_row(client):
+    """Recorded, never acted on. A phone hours ahead is a fact worth finding
+    in the record rather than as a mystery -- and it is precisely the
+    condition that would have let the old rule permit the grant."""
+    from datetime import timedelta
+
+    from db_models import AuditLog
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(
+            db, person_id, PERMISSION, True, consent_text_id=text_id,
+            client_consent_uuid="phone-skewed",
+            decided_at=consent._utcnow() + timedelta(hours=3),
+            is_replay=True,
+        )
+    db.commit()
+
+    row = db.query(AuditLog).filter_by(action="consent.replay_refused").one()
+    assert "clock_skew_seconds_ahead" in row.details
+    assert "server_received_at" in row.details
+    db.close()
+
+
+def test_a_clock_within_tolerance_is_not_reported_as_skewed(client):
+    """A few seconds of drift is ordinary and is not worth a line."""
+    from services import consent
+
+    assert consent.clock_skew_seconds(None, consent._utcnow()) is None
+    now = consent._utcnow()
+    from datetime import timedelta
+    assert consent.clock_skew_seconds(now - timedelta(hours=5), now) is None, (
+        "a decision in the past is what a queue produces; it is not skew"
+    )
+    assert consent.clock_skew_seconds(
+        now + timedelta(seconds=consent.CLOCK_SKEW_TOLERANCE_SECONDS + 60), now
+    ) is not None
+
+
+# ═══════════════════════════ the person is flagged, not silently refused ══
+
+def test_a_refused_replay_flags_the_person_for_reconsent(client):
+    """The withdrawal standing is correct; what the worker intended when they
+    pressed the button is now unknown, and that is a question for a human."""
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+    assert consent.needs_reconsent(db, person_id) is None
+
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id,
+                       client_consent_uuid="phone-flagme", is_replay=True)
+    db.commit()
+
+    flag = consent.needs_reconsent(db, person_id)
+    assert flag is not None
+    assert flag["reason"] == "replayed_grant_after_withdrawal"
+    db.close()
+
+
+def test_the_flag_can_be_cleared_once_the_person_has_been_asked(client):
+    from services import consent
+
+    db = _session(client)
+    person_id, _text_id = _setup(db)
+    consent.flag_for_reconsent(db, person_id, "replayed_grant_after_withdrawal")
+    db.commit()
+    assert consent.needs_reconsent(db, person_id) is not None
+
+    consent.clear_reconsent(db, person_id)
+    db.commit()
+    assert consent.needs_reconsent(db, person_id) is None
+    db.close()
+
+
+# ═══════════════════ the marker is what separates replay from fresh ═══
+
+def test_a_marked_replay_is_refused_after_a_withdrawal(client):
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id,
+                       client_consent_uuid="phone-marked", is_replay=True)
+    db.rollback()
+    assert consent.granted(db, person_id, PERMISSION) is False
+    db.close()
+
+
+def test_a_fresh_live_grant_after_a_withdrawal_is_allowed(client):
+    """**The case that keeps this from being a blanket refusal.**
+
+    Unmarked, no `client_consent_uuid`, no `decided_at`: a worker deciding
+    now. A person who withdraws and later changes their mind must be able to
+    grant again, and refusing that is refusing a real consent.
+    """
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+    assert consent.granted(db, person_id, PERMISSION) is False
+
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+
+    assert consent.granted(db, person_id, PERMISSION) is True
+    assert consent.needs_reconsent(db, person_id) is None, (
+        "a real consent must not leave a re-consent flag behind"
+    )
+    db.close()
+
+
+def test_a_duplicate_replay_of_the_same_uuid_is_idempotent(client):
+    """Two replays of one queued decision write one row, and the second is
+    neither a second refusal nor a second audit line."""
+    from db_models import AuditLog, ConsentRecord
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    first = consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id,
+                           client_consent_uuid="phone-dupe", is_replay=True)
+    db.commit()
+    again = consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id,
+                           client_consent_uuid="phone-dupe", is_replay=True)
+    db.commit()
+
+    assert again.id == first.id
+    assert db.query(ConsentRecord).filter_by(person_id=person_id).count() == 1
+    assert db.query(AuditLog).filter_by(action="consent.replay_refused").count() == 0, (
+        "no withdrawal exists, so nothing was refused and nothing is audited"
+    )
+    db.close()
+
+
+def test_a_duplicate_replay_after_a_withdrawal_refuses_once(client):
+    """The idempotency check runs BEFORE the withdrawal check, so a replay of
+    an already-stored decision returns its row rather than being refused a
+    second time and flagging the person twice."""
+    from db_models import AuditLog
+    from services import consent
+
+    db = _session(client)
+    person_id, text_id = _setup(db)
+    consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person_id, PERMISSION, withdrawn_by="worker")
+    db.commit()
+
+    for _ in range(3):
+        with pytest.raises(consent.ConsentReplayRefused):
+            consent.record(db, person_id, PERMISSION, True, consent_text_id=text_id,
+                           client_consent_uuid="phone-repeat", is_replay=True)
+        db.rollback()
+
+    assert consent.granted(db, person_id, PERMISSION) is False
+    db.close()
+
+
+# ════════════════════ the flag actually reaches the API ══════════════
+
+def _vhw(client):
+    """A village health worker, the role that actually sees this flag.
+
+    §16.3 gives this role `person.read` because they are who has the worker in
+    front of them. Scoped to a site, like any real one.
+    """
+    from sqlalchemy import select
+
+    from db_models import User
+    from services import authz
+
+    db = _session(client)
+    if not db.scalar(select(User).where(User.email == "vhw-reconsent@example.org")):
+        authz.create_user(db, "vhw-reconsent@example.org", "password123",
+                          "village_health_worker", site_ids=[1])
+        db.commit()
+    db.close()
+    token = client.post("/api/auth/login", json={
+        "email": "vhw-reconsent@example.org", "password": "password123",
+    }).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_reconsent_flag_is_on_the_person_response(client):
+    """**Asserted because I documented it before building it.**
+
+    The contract and the note to Takudzwa both said `GET /api/v2/persons/
+    {code}` carries this flag, and for a while neither the response model nor
+    the serialiser had it -- prose asserting a property the code did not have,
+    which is the defect this repository keeps finding, written by me while
+    writing about that very defect. A grep found it; this test stops it
+    recurring.
+    """
+    from services import consent
+
+    headers = _vhw(client)
+    person = client.post("/api/v2/persons/resolve",
+                         json={"name": "Tendai Moyo", "phone": "0771234567"}).json()
+    code = person["participant_code"]
+
+    db = _session(client)
+    text_id = _setup(db)[1]
+    consent.record(db, person["person_id"], PERMISSION, True, consent_text_id=text_id)
+    db.commit()
+    consent.withdraw(db, person["person_id"], PERMISSION, withdrawn_by="worker")
+    db.commit()
+    with pytest.raises(consent.ConsentReplayRefused):
+        consent.record(db, person["person_id"], PERMISSION, True,
+                       consent_text_id=text_id,
+                       client_consent_uuid="phone-api-flag", is_replay=True)
+    db.commit()
+    db.close()
+
+    body = client.get(f"/api/v2/persons/{code}", headers=headers).json()
+    assert body["needs_reconsent"] is True
+    assert body["reconsent_reason"] == "replayed_grant_after_withdrawal"
+
+
+def test_a_person_with_nothing_outstanding_is_not_flagged(client):
+    headers = _vhw(client)
+    person = client.post("/api/v2/persons/resolve",
+                         json={"name": "Farai Ncube", "phone": "0779876543"}).json()
+
+    body = client.get(f"/api/v2/persons/{person['participant_code']}",
+                      headers=headers).json()
+    assert body["needs_reconsent"] is False
+    assert body["reconsent_reason"] is None

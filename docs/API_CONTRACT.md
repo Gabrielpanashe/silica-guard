@@ -821,15 +821,26 @@ The approved consent text version to show. Returns `consent_text_id`, `code`, `v
 
 > **A `409` here means the entry should be dropped from the queue, not retried.** It is not a `400`: the request was well-formed and the world moved on.
 
-**How the server decides, in three cases:**
+**`is_replay` (added 30 December 2026, after review).** The device's own statement that a submission replays work it queued earlier.
 
-| what the client sends | treated as | result after a withdrawal |
+**Why a timestamp was not enough, and why this field exists.** The first version compared `decided_at` against the withdrawal and honoured a grant stamped later. **A phone whose clock runs fast** stamps a decision queued *before* a withdrawal with a time *after* it — so that rule restored the withdrawn permission through a client clock instead of through server time, which is the defect it was written to prevent. A test now fails if it returns.
+
+So **`decided_at` is recorded and never used to permit.** It can contribute to a refusal, never to an approval. A value more than `CONSENT_CLOCK_SKEW_SECONDS` ahead of the server's own time is written into the audit row so a wrong clock is discoverable.
+
+**How the server decides, after a withdrawal:**
+
+| what the client sends | treated as | result |
 |---|---|---|
-| `decided_at` | that time | honoured if later than the withdrawal, `409` if earlier |
-| `client_consent_uuid` but no `decided_at` | a queued replay that did not say when | **`409`** — fails closed |
-| neither | a caller that does not queue, deciding now | **honoured** |
+| **`is_replay: true`** | a replay | **`409`** — whatever `decided_at` says |
+| `decided_at` at or before the withdrawal | demonstrably queued | **`409`** |
+| `client_consent_uuid`, no `decided_at`, unmarked | a queueing client that did not say when | **`409`** |
+| none of the above | a worker deciding now | **honoured** |
 
-The third row matters as much as the second: a worker who withdraws and later changes their mind in person must be able to grant again, and the first version of this rule refused exactly that.
+The last row matters as much as the first: a worker who withdraws and later changes their mind in person must be able to grant again, and an earlier version of this rule refused exactly that.
+
+**A client that replays without setting `is_replay` will have the grant honoured.** The server cannot detect an unmarked replay — it is indistinguishable from a real decision. The flag is the mechanism.
+
+**A refused replay flags the person.** `persons.needs_reconsent` is set with reason `replayed_grant_after_withdrawal`, and `GET /api/v2/persons/{code}` carries it. The withdrawal standing is correct; what the worker intended when they pressed the button is not knowable from a timestamp, so it becomes a question for a human.
 
 A **refusal is recorded as deliberately as a grant**: "asked and declined" is the answer an ethics committee wants, and it stops the same question being asked at every visit.
 

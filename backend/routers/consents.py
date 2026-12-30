@@ -127,6 +127,7 @@ def record_consent(payload: ConsentDecisionsIn, db: Session = Depends(get_db)):
             recorded_by=payload.recorded_by,
             client_consent_uuid=payload.client_consent_uuid,
             decided_at=payload.decided_at,
+            is_replay=payload.is_replay,
         )
     except ConsentReplayRefused as exc:
         # 409, not 400, and the order of these two blocks matters because

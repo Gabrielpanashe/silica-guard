@@ -90,6 +90,11 @@ def _person_out(db: Session, person: Person, *, include_identifiers: bool) -> Pe
         provisional_reason=person.provisional_reason,
         has_national_id=bool(person.national_id_hash),
         session_count=int(sessions or 0),
+        # Not gated on `include_identifiers`: it is a flag, not an identifier,
+        # and the whole point is that a worker sees it. A refusal nobody is
+        # told about is not a demonstrable withdrawal mechanism (§14.3).
+        needs_reconsent=bool(person.needs_reconsent),
+        reconsent_reason=person.reconsent_reason,
         merged_into_person_id=person.merged_into_id,
     )
 
