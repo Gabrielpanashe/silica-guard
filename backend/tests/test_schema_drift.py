@@ -202,4 +202,18 @@ def test_health_still_answers_when_the_database_is_down(client, monkeypatch):
 
     monkeypatch.setattr(main, "database_reachable", lambda: False)
     body = client.get("/api/health").json()
-    assert body == {"status": "ok", "database": "down"}
+    # `lookup_limiter` is present even here, deliberately: it is in-memory
+    # state that is meaningful with the database down, and
+    # `limiter_failures > 0` -- a limiter that has quietly stopped limiting --
+    # is exactly what somebody wants to see during an outage. Asserted in full
+    # rather than by subset, so a later change to the health body is a
+    # decision rather than an accident.
+    assert body == {
+        "status": "ok",
+        "database": "down",
+        "lookup_limiter": body["lookup_limiter"],
+    }
+    assert set(body["lookup_limiter"]) == {
+        "mode", "enforcing", "limiter_failures", "lockouts_started",
+        "requests_refused", "global_miss_alarms",
+    }

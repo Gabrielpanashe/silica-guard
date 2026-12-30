@@ -235,6 +235,20 @@ def health(recheck: bool = False):
             body["schema_missing"] = {
                 table: columns for table, columns in sorted(gaps.items())
             }
+
+    # The referral-lookup limiter, 30 December 2026. Reported unconditionally
+    # and on every call, because it needs no database and costs one dict copy
+    # -- and because the thing most worth seeing here is
+    # `limiter_failures > 0`, which means the limiter is **failing open** and
+    # therefore not limiting. That is a silent condition by design (a hospital
+    # must not be locked out by a limiter bug), so it has to be visible
+    # somewhere, and a log nobody reads is not somewhere.
+    #
+    # `mode` says whether it is refusing anything at all. Counts only: never
+    # an address, never a code, never anything about a person.
+    from services import rate_limit
+
+    body["lookup_limiter"] = rate_limit.snapshot()
     # Additive, 16 November 2026. The v1 adapter (items 1.9 and 1.11) is
     # built and dormant, and what it is waiting for is not visible from
     # outside -- the same class of problem as `schema`, which was added

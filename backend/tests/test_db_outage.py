@@ -63,7 +63,21 @@ def test_app_still_serves_when_init_db_fails(monkeypatch, tmp_path):
     with TestClient(main.app) as degraded_client:
         body = degraded_client.get("/api/health").json()
 
-    assert body == {"status": "ok", "database": "down"}
+    # `lookup_limiter` is present even here, deliberately: it is in-memory
+    # state that is meaningful with the database down, and
+    # `limiter_failures > 0` -- a limiter that has quietly stopped limiting --
+    # is exactly what somebody wants to see during an outage. Asserted in full
+    # rather than by subset, so a later change to the health body is a
+    # decision rather than an accident.
+    assert body == {
+        "status": "ok",
+        "database": "down",
+        "lookup_limiter": body["lookup_limiter"],
+    }
+    assert set(body["lookup_limiter"]) == {
+        "mode", "enforcing", "limiter_failures", "lockouts_started",
+        "requests_refused", "global_miss_alarms",
+    }
 
 
 def test_auto_seed_is_skipped_when_database_is_unreachable(monkeypatch):
