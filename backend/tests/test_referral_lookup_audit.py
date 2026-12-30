@@ -148,12 +148,49 @@ def test_a_miss_is_recorded_as_a_refusal(client, referral):
     assert rows[0].object_id == "SG-ZZZZ", "the code that was attempted, not the one that exists"
 
 
-def test_an_enumeration_run_is_visible_as_refusals(client, referral):
-    for i in range(12):
-        client.get(f"/api/v2/referrals/SG-{i:04d}")
+def test_an_enumeration_run_is_visible_as_refusals_and_is_stopped(client, referral, monkeypatch):
+    """**Rewritten 30 December 2026, when the lockout landed.**
+
+    This used to assert twelve attempts produced twelve refusal rows -- one
+    row per attempt, for as long as the caller kept going. That was the
+    detection-without-prevention state the route documented about itself, and
+    it was bought with an unbounded write: an unauthenticated caller could
+    grow `audit_log` a row at a time.
+
+    The property that matters now is **both halves**: the run is still
+    visible, and it is stopped and bounded. So this asserts
+
+      * the run is refused throughout -- no code is ever disclosed;
+      * a lockout fires and is recorded, so it is visible to
+        `GET /api/v2/audit/refusals`;
+      * and the row count is **less than the attempt count**, which is the
+        write amplification being closed rather than described.
+    """
+    from services import rate_limit
+    from services.rate_limit import MAX_MISSES
+
+    # Enforcement on: production defaults to observe until the proxy hop count
+    # is verified, and this test is about what refusal looks like.
+    monkeypatch.setattr(rate_limit, "MODE", "enforce")
+
+    attempts = MAX_MISSES + 5
+    codes = []
+    for i in range(attempts):
+        response = client.get(f"/api/v2/referrals/SG-{i:04d}")
+        codes.append(response.status_code)
+
+    assert set(codes) <= {404, 429}, "a walk of the code space discloses nothing"
+    assert 429 in codes, "the lockout must fire before the run finishes"
 
     refused = [r for r in _rows(client, "referral.read") if r.allowed == 0]
-    assert len(refused) == 12
+    assert refused, "the run must still be visible"
+    assert len(refused) < attempts, (
+        f"{len(refused)} rows for {attempts} attempts -- the point of the "
+        "lockout is that a caller who keeps hammering stops writing rows"
+    )
+    assert any(
+        r.details and "lockout_started" in r.details for r in refused
+    ), "the lockout itself must be recorded, not just the misses before it"
 
 
 def test_an_enumeration_run_reaches_the_refusals_route(client, referral):
@@ -167,6 +204,8 @@ def test_an_enumeration_run_reaches_the_refusals_route(client, referral):
     token = client.post("/api/auth/login", json={
         "email": "admin@example.org", "password": "password123"}).json()["access_token"]
 
+    # Five, deliberately under the miss budget: this test is about the
+    # refusals route serving the rows, not about the lockout.
     for i in range(5):
         client.get(f"/api/v2/referrals/SG-{i:04d}")
 

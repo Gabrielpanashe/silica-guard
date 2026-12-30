@@ -427,6 +427,30 @@ Fires the hospital referral-alert email (`services/email_notifications.py`, Rese
 
 Applies to all four unauthenticated referral-code routes: `GET /api/referrals/lookup/{code}`, `POST /api/referrals/lookup/{code}/confirm-attendance`, and the v2 pair `GET /api/v2/referrals/{code}` and `POST /api/v2/referrals/{code}/close`.
 
+**`429 Too Many Requests` (new 30 December 2026).** All four unauthenticated referral-code routes are rate limited and **share one budget** — a caller is one caller whichever surface they walk.
+
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 847
+
+{"detail": "Too many attempts. Please wait and try again."}
+```
+
+`Retry-After` is always present, in seconds. The `detail` string **deliberately carries no budget information** — not the limit, not the attempts remaining, not which budget was hit. A caller probing the code space is not told how fast they may probe, so there is nothing here to parse.
+
+Two budgets per caller, and the second is the one that bites:
+
+- an **attempt ceiling** over a rolling window, deliberately generous — a facility with several clerks sits behind one address;
+- a much tighter budget for **misses** (requests for a code that does not exist), because enumeration is made of misses while a clerk typing a code off an SMS hits almost none. Exceeding it triggers a **lockout**, and the `429` persists until it expires.
+
+**A successful lookup clears the miss count.** A clerk who mistypes twice and then succeeds has demonstrated they hold real codes. A clerk working normally should never see a `429`.
+
+> **`429` says nothing about the code.** It may be perfectly valid. A client that presents it as "unknown code" will have clerks retyping correct codes. Treat it as "wait", honour `Retry-After`, and do not auto-retry. See `docs/NOTE_FOR_TAKUDZWA_LOOKUP_429.md`.
+
+**On production this currently refuses nothing.** `LOOKUP_RATE_LIMIT_MODE` defaults to **`observe`**: every budget is counted, logged and audited, and no request is blocked. It stays there until `tools/xff_probe/` confirms the proxy hop count — if an unexpected layer sits in front of Render, every caller would key to that layer's address and enforcement would lock out the world on the first run of misses. `GET /api/health` reports `lookup_limiter.mode` and `lookup_limiter.enforcing` so the live state is visible without reading configuration.
+
+Configurable by environment variable: `LOOKUP_RATE_LIMIT_MODE`, `LOOKUP_MAX_ATTEMPTS`, `LOOKUP_MAX_MISSES`, `LOOKUP_LOCKOUT_SECONDS`, `LOOKUP_GLOBAL_MISS_THRESHOLD`, and `LOOKUP_RATE_LIMIT_ENABLED=false` to switch it off entirely. The state is in memory, so limits are **per instance** and a restart clears them.
+
 They have no login by design — hospital staff have no dashboard account — and the v1 lookup returns a name and a mine site against a six-character code, which makes this the most exposed identified-data surface in the system. §16.3 requires every clinical read and write to be recorded, and these four were the only ones escaping it.
 
 A hit writes an `allowed=True` row. An unknown code, a repeat attendance confirmation and a rejected outcome each write `allowed=False`, so a walk through the code space appears as a run of refusals in `GET /api/v2/audit/refusals` rather than as nothing at all. The actor is recorded as `facility_lookup_unauthenticated` rather than left empty, because a NULL actor must mean one thing; that role holds no capability and `require()` can never produce it.
