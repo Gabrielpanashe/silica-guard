@@ -38,6 +38,7 @@ about them.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -104,6 +105,14 @@ FUTURE_PHASE = tuple(p.code for p in PERMISSIONS if p.future_phase)
 #: Channels a decision can be recorded through. USSD consent is a short
 #: statement in spoken register followed by an explicit keypress (§14.2).
 CHANNELS = ("APP", "USSD", "PAPER")
+
+
+#: How far ahead of the server's own clock a device's `decided_at` may be
+#: before the discrepancy is worth recording. It changes no decision -- a
+#: skewed clock cannot permit or refuse anything by itself -- it is written
+#: into the audit row so that "this phone's clock is wrong" is a thing
+#: somebody can discover from the record rather than from a mystery.
+CLOCK_SKEW_TOLERANCE_SECONDS = int(os.getenv("CONSENT_CLOCK_SKEW_SECONDS", "300"))
 
 
 class ConsentError(ValueError):
@@ -227,6 +236,7 @@ def record(
     recorded_by: str | None = None,
     client_consent_uuid: str | None = None,
     decided_at: datetime | None = None,
+    is_replay: bool = False,
 ) -> ConsentRecord:
     """Record one decision.
 
@@ -314,13 +324,12 @@ def record(
     #     legitimate, already-tested behaviour. An over-refusal is not free:
     #     it tells a worker their own consent could not be recorded.
     if granted_value:
-        if decided_at is not None:
-            effective = decided_at
-        elif client_consent_uuid:
-            effective = None          # queueing client, no decision time
-        else:
-            effective = _utcnow()
-        blocking = _withdrawal_after(db, person_id, permission, effective)
+        blocking = _blocking_withdrawal(
+            db, person_id, permission,
+            decided_at=decided_at,
+            is_replay=is_replay,
+            has_client_uuid=bool(client_consent_uuid),
+        )
         if blocking is not None:
             # Recorded, not dropped. `docs/SECURITY.md` §14.3 requires the
             # withdrawal mechanism to be demonstrable, and an ethics
@@ -328,19 +337,43 @@ def record(
             # answered with silence.
             from services import audit
 
+            received_at = _utcnow()
+            skew = clock_skew_seconds(decided_at, received_at)
+
+            details = {
+                "permission": permission,
+                "reason": (
+                    "replay marked by the device" if is_replay
+                    else "a grant that could not be shown to post-date the withdrawal"
+                ),
+                "withdrawn_at": blocking.withdrawn_at.isoformat()
+                if blocking.withdrawn_at else None,
+                "decided_at": decided_at.isoformat() if decided_at else None,
+                "is_replay": is_replay,
+                "channel": channel,
+                "flagged_for_reconsent": True,
+            }
+            if skew is not None:
+                # Recorded, never acted on. A phone whose clock is minutes or
+                # hours ahead is a fact worth discovering from the record
+                # rather than from a mystery, and it is exactly the condition
+                # that would have let the old rule permit this grant.
+                details["clock_skew_seconds_ahead"] = round(skew, 1)
+                details["server_received_at"] = received_at.isoformat()
+
             audit.record_best_effort(
                 db, None, "consent.replay_refused",
                 object_type="consent_record", object_id=client_consent_uuid or "(none)",
                 person_id=person_id, allowed=False,
-                details={
-                    "permission": permission,
-                    "reason": "a grant decided before a later withdrawal",
-                    "withdrawn_at": blocking.withdrawn_at.isoformat()
-                    if blocking.withdrawn_at else None,
-                    "decided_at": decided_at.isoformat() if decided_at else None,
-                    "channel": channel,
-                },
+                details=details,
             )
+
+            # **Flag the person, do not merely refuse.** The withdrawal
+            # stands, so the permission is correct -- but what the worker
+            # intended when they pressed the button is now unknown, and the
+            # honest resolution is to ask them at the next contact rather
+            # than infer it from a timestamp nobody can trust.
+            flag_for_reconsent(db, person_id, "replayed_grant_after_withdrawal")
             raise ConsentReplayRefused(
                 f"{permission!r} was withdrawn after this decision was made, so "
                 "this grant does not restore it. The withdrawal stands and the "
@@ -357,23 +390,16 @@ def record(
         recorded_by=recorded_by,
         client_consent_uuid=client_consent_uuid,
         decided_at=decided_at,
+        is_replay=1 if is_replay else 0,
     )
     db.add(row)
     db.flush()
     return row
 
 
-def _withdrawal_after(
-    db: Session, person_id: int, permission: str, decided_at: datetime | None
-) -> ConsentRecord | None:
-    """The withdrawal that this grant does not override, if there is one.
-
-    Returns the most recent withdrawal of `permission` whose `withdrawn_at` is
-    later than when this grant was decided. `decided_at=None` means the caller
-    gave no decision time and `record()` judged it a queued replay, so ANY
-    withdrawal blocks -- see `record()` for the three cases.
-    """
-    stmt = (
+def _latest_withdrawal(db: Session, person_id: int, permission: str):
+    """The most recent withdrawal of this permission, if there is one."""
+    return db.scalar(
         select(ConsentRecord)
         .where(
             ConsentRecord.person_id == person_id,
@@ -383,13 +409,83 @@ def _withdrawal_after(
         .order_by(ConsentRecord.withdrawn_at.desc())
         .limit(1)
     )
-    latest = db.scalar(stmt)
-    if latest is None:
+
+
+def _blocking_withdrawal(
+    db: Session,
+    person_id: int,
+    permission: str,
+    *,
+    decided_at: datetime | None,
+    is_replay: bool,
+    has_client_uuid: bool,
+):
+    """The withdrawal this grant must not override, if there is one.
+
+    **A phone's clock never decides this.** The first version of this rule
+    compared `decided_at` against `withdrawn_at` and honoured the grant when
+    the timestamp was later -- which a phone running fast produces for a
+    decision queued *before* the withdrawal. That reintroduced the exact
+    defect the column was added for, through a client clock instead of
+    through server time. Consent fails safe, toward **not granted**.
+
+    So `decided_at` is **recorded and never used to permit**. It can only ever
+    contribute to a refusal, never to an approval:
+
+      * a grant the device **marks as a replay** never overrides a withdrawal,
+        whatever `decided_at` says;
+      * a grant whose `decided_at` is at or before the withdrawal is
+        **demonstrably** queued, so it is refused too -- a slow clock causes
+        an extra refusal, which is the safe direction;
+      * a grant with a `client_consent_uuid` and no `decided_at` is a queueing
+        client that did not say when, and is refused;
+      * everything else is a worker deciding now, and **is allowed** -- a
+        person who withdraws and later changes their mind in person must be
+        able to grant again, and refusing that is refusing a real consent.
+
+    **The device's marker is the only thing that separates the first case from
+    the last.** No timestamp can: a replay and a fresh grant differ in when
+    they were *decided*, and the only clock that knows is the one that cannot
+    be trusted. That is why `is_replay` had to be added to the request rather
+    than inferred, and it is the residual risk here -- a client that replays
+    without marking is treated as granting afresh. The re-consent flag and
+    `docs/NOTE_FOR_TAKUDZWA_CONSENT_REPLAY.md` are what close that loop.
+    """
+    withdrawal = _latest_withdrawal(db, person_id, permission)
+    if withdrawal is None:
         return None
-    if decided_at is not None and latest.withdrawn_at is not None:
-        if decided_at > latest.withdrawn_at:
-            return None          # decided after the withdrawal: a real new grant
-    return latest
+
+    if is_replay:
+        return withdrawal
+
+    if decided_at is not None:
+        # Only ever refuses. A `decided_at` LATER than the withdrawal is not
+        # evidence of anything, because that is what a fast clock produces.
+        if withdrawal.withdrawn_at is not None and decided_at <= withdrawal.withdrawn_at:
+            return withdrawal
+        return None
+
+    if has_client_uuid:
+        # A queueing client that did not say when.
+        return withdrawal
+
+    return None
+
+
+def clock_skew_seconds(decided_at: datetime | None, received_at: datetime) -> float | None:
+    """How far a device's clock runs ahead of the server's, when it matters.
+
+    Returns None when there is no `decided_at`, or when it is behind or within
+    tolerance -- a decision made in the past is ordinary and expected from a
+    queue. Only a clock running **ahead** is reported, because that is the
+    direction that would have permitted a grant under the old rule.
+    """
+    if decided_at is None:
+        return None
+    ahead = (decided_at - received_at).total_seconds()
+    if ahead <= CLOCK_SKEW_TOLERANCE_SECONDS:
+        return None
+    return ahead
 
 
 def record_many(
@@ -403,6 +499,7 @@ def record_many(
     recorded_by: str | None = None,
     client_consent_uuid: str | None = None,
     decided_at: datetime | None = None,
+    is_replay: bool = False,
 ) -> list[ConsentRecord]:
     """A whole consent screen in one call, validated before anything is
     written.
@@ -435,6 +532,7 @@ def record_many(
                 f"{client_consent_uuid}:{permission}" if client_consent_uuid else None
             ),
             decided_at=decided_at,
+            is_replay=is_replay,
         )
         for permission, value in decisions.items()
     ]
@@ -494,8 +592,16 @@ def _standing(db: Session, person_id: int, permission: str) -> ConsentRecord | N
 
     # When the worker decided, falling back to when the server recorded it --
     # which is correct for every online decision, where the two are the same.
-    effective = candidate.decided_at or candidate.recorded_at
-    if _withdrawal_after(db, person_id, permission, effective) is not None:
+    # Defence in depth, and clock-independent for the same reason the write
+    # path is: a row whose device marked it a replay, or whose `decided_at`
+    # predates a withdrawal, is not a standing grant however late its
+    # `recorded_at` is.
+    if _blocking_withdrawal(
+        db, person_id, permission,
+        decided_at=candidate.decided_at,
+        is_replay=bool(candidate.is_replay),
+        has_client_uuid=bool(candidate.client_consent_uuid),
+    ) is not None:
         return None
     return candidate
 
@@ -577,3 +683,40 @@ def summary(db: Session, person_id: int) -> dict[str, bool]:
     """The standing position on all six permissions, including the ones never
     asked about -- which read as False, because absence is never consent."""
     return {p.code: granted(db, person_id, p.code) for p in PERMISSIONS}
+
+
+# ───────────────────────────────────────────── re-consent, for a human
+
+def flag_for_reconsent(db: Session, person_id: int, reason: str) -> None:
+    """Mark that this person must be asked again, in person.
+
+    Best-effort by design: it is attached to a refusal that has already been
+    decided, and failing to raise a flag must not turn a correct refusal into
+    a 500. The refusal itself is what protects the withdrawal; the flag is
+    what stops the refusal being invisible.
+    """
+    try:
+        person = db.get(Person, person_id)
+        if person is not None:
+            person.needs_reconsent = 1
+            person.reconsent_reason = reason
+            db.flush()
+    except Exception:                                      # noqa: BLE001
+        pass
+
+
+def clear_reconsent(db: Session, person_id: int) -> None:
+    """Called once the person has been asked again and answered."""
+    person = db.get(Person, person_id)
+    if person is not None:
+        person.needs_reconsent = 0
+        person.reconsent_reason = None
+        db.flush()
+
+
+def needs_reconsent(db: Session, person_id: int) -> dict | None:
+    """What a health worker's screen should show, or None."""
+    person = db.get(Person, person_id)
+    if person is None or not person.needs_reconsent:
+        return None
+    return {"needs_reconsent": True, "reason": person.reconsent_reason}

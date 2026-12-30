@@ -126,6 +126,16 @@ class PersonOut(BaseModel):
     provisional_reason: Optional[str] = None
     has_national_id: bool = False
     session_count: int = 0
+    #: **Set when this person must be asked about consent again, in person.**
+    #: Today one case: a grant queued on a phone before a withdrawal and
+    #: replayed after it. The replay is refused and the withdrawal stands --
+    #: which is correct -- and what the worker intended when they pressed the
+    #: button is then unknown, so it becomes a question for a human rather
+    #: than something to infer from a timestamp nobody can trust.
+    needs_reconsent: bool = False
+    #: Short machine-readable reason, so a worker's screen can say something
+    #: specific rather than "please re-consent".
+    reconsent_reason: Optional[str] = None
     #: Set when this record lost a merge, so a stale client holding the old id
     #: can follow the pointer rather than reading a dead record.
     merged_into_person_id: Optional[int] = None
@@ -204,6 +214,13 @@ class ConsentDecisionsIn(BaseModel):
     #: field. Omitting it on a replay means the grant is refused rather than
     #: silently restoring a withdrawn permission.
     decided_at: Optional[datetime] = None
+    #: **The device's own statement that this replays work it queued earlier.**
+    #: The server cannot tell a replay from a worker granting again in person
+    #: by any timestamp -- a phone running fast stamps a queued decision with a
+    #: time later than the withdrawal it predates -- so the device has to say.
+    #: A marked replay never overrides a withdrawal the server already holds.
+    #: Absent means "decided now", which is allowed even after a withdrawal.
+    is_replay: bool = False
 
 
 class ConsentRecordOut(BaseModel):

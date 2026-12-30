@@ -371,6 +371,24 @@ class Person(Base):
     #: divergence §16.2 warns about — the same reasoning that keeps instrument
     #: immutability in the service layer rather than in a trigger.
     provisional_reason = Column(String)
+    #: **Set when a consent decision could not be recorded and the person must
+    #: be asked again in person.** Today that is one case: a grant queued on a
+    #: phone before a withdrawal and replayed after it. The replay is refused,
+    #: the withdrawal stands -- and the worker's intent when they pressed the
+    #: button is then unknown, so the honest resolution is to ask them rather
+    #: than infer it from a timestamp. A flag rather than a silent refusal,
+    #: because §14.3 requires the withdrawal mechanism to be demonstrable and
+    #: "we refused something and told nobody" is not that.
+    #: Indexed because the worklist query this exists to serve filters on
+    #: it. Declared here as well as in `0015` because a migration that
+    #: creates an index the model does not know about is exactly the drift
+    #: the CI gate catches -- it bit the outbox tables on 10 December.
+    needs_reconsent = Column(
+        Integer, default=0, server_default=text("0"), index=True
+    )
+    #: Why, in short machine-readable form, so a health worker's screen can
+    #: say something specific rather than "please re-consent".
+    reconsent_reason = Column(String)
     #: Set when this record loses a merge. The losing record is kept rather
     #: than deleted so that every merge is reversible from the first day
     #: (§8.2).
@@ -686,9 +704,17 @@ class ConsentRecord(Base):
     #: is the whole of the replay defect: a consent queued before a withdrawal
     #: and replayed after it arrives with `recorded_at` later than the
     #: withdrawal, so by server time alone it looks like the newer decision.
-    #: It is not. Nullable, and absence is treated as "no evidence it was
-    #: decided earlier", which fails closed -- see `services/consent.py`.
+    #: It is not. **Stored for the record only, and never used to order a
+    #: grant against a withdrawal the server already holds** -- a phone
+    #: running fast stamps a queued decision with a time later than the
+    #: withdrawal it predates, so trusting it to permit a grant reintroduces
+    #: the very defect this column was added for. See `services/consent.py`.
     decided_at = Column(DateTime)
+    #: **The device's own statement that this submission replays work it
+    #: queued earlier.** The only thing that distinguishes a replay from a
+    #: worker granting again in person, which must still be allowed -- a clock
+    #: cannot distinguish them.
+    is_replay = Column(Integer, default=0, server_default=text("0"))
 
     person = relationship("Person")
 
