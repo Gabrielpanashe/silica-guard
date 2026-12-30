@@ -60,7 +60,30 @@ No auth required to call this.
 { "access_token": "eyJhbGciOi...", "role": "hospital" }
 ```
 
-**Errors**: `401` invalid credentials.
+**Errors**: `401` invalid credentials. `503` when the server cannot evaluate the attempt.
+
+**Rate limited and locked out since 30 December 2026.** Two budgets — one keyed by a keyed HMAC of the normalised email, one by the caller address — with a time-based lockout. The response shape does **not** change:
+
+- **A locked-out caller gets the same `401` and the same `{"detail": "Invalid credentials"}`** as a wrong password and as an unknown account, with **no `Retry-After` header and no budget information of any kind.** Deliberately unlike the lookup's `429`: a distinct answer would confirm the account exists and that the guessing was noticed. **A client cannot detect a lockout and must not try to infer one** — see `docs/NOTE_FOR_TAKUDZWA_LOGIN_LOCKOUT.md`.
+- **`503`** means the limiter could not answer, or `IDENTITY_HMAC_KEY` is not set on the server. It fails **closed**: `{"detail": "Sign-in is temporarily unavailable on this server. No attempt has been recorded against this account."}`. `GET /api/health` reports `identity_keys` and `login_limiter`.
+- **The account budget enforces; the address budget ships in `observe`** until `tools/xff_probe/` confirms the proxy hop count. Configurable: `LOGIN_ACCOUNT_RATE_LIMIT_MODE`, `LOGIN_ADDRESS_RATE_LIMIT_MODE`, `LOGIN_ACCOUNT_MAX_FAILURES`, `LOGIN_ADDRESS_MAX_FAILURES`, `LOGIN_FAILURE_WINDOW`, `LOGIN_LOCKOUT_SECONDS`, `LOGIN_RATE_LIMIT_ENABLED=false`. State is in memory, so limits are **per instance**.
+- **A cross-account alarm, added 31 December 2026, which changes nothing a
+  client sees.** Failed sign-ins are counted across every account and address;
+  above `LOGIN_GLOBAL_FAILURE_THRESHOLD` (default 50 in
+  `LOGIN_GLOBAL_FAILURE_WINDOW`, default 600s) one warning and one
+  `auth.login_failure_alarm` audit row are written per window. **It cannot
+  refuse, lock out or delay anybody** — a global threshold that blocked would
+  let an attacker shut the whole team out of the dashboard with unaimed
+  traffic. `LOGIN_GLOBAL_ALARM_ENABLED=false` turns it off, separately from
+  `LOGIN_RATE_LIMIT_ENABLED` so that disabling the limiter during an incident
+  does not also blind the alarm.
+- **`GET /api/health` → `login_limiter` gained two fields and renamed one**, on
+  the same date and before this surface had shipped anywhere: `global_alarm`
+  (`"on"`/`"off"` — not a mode, because the alarm cannot refuse and `observe`
+  and `enforce` would name identical behaviour) and `global_alarms` (a count).
+  The count was called `global_miss_alarms` in the unmerged first version;
+  there is no such thing as a miss on this route, and the lookup's own
+  `lookup_limiter.global_miss_alarms` is unchanged.
 
 Currently issues one of two demo roles: `hospital`, `cimas`, backed by env-var credentials (no `users` table yet). A `practitioner`/`clinical` role rename was floated in an earlier version but explicitly declined as not needed post-pivot (see `CLAUDE.md`) — don't build UI assuming those role names will arrive. The master doc's "four role views" dashboard concept (Section 16.3: MoHCC, NSSA, Cimas, Hospital) is a dashboard-side filtering question, not necessarily a backend role-rename — undecided, raise with the team before building against it.
 

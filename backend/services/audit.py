@@ -52,6 +52,25 @@ logger = logging.getLogger("silicaguard.audit")
 ACTIONS = (
     "auth.login",
     "auth.login_failed",
+    #: A login refused because the account or the caller address is locked
+    #: out. **One row per lockout, not per attempt** -- the attempts it
+    #: absorbs are deliberately not rows, because this route is
+    #: unauthenticated and a row per attempt is an unbounded write by an
+    #: anonymous caller, which is the hazard C1 removed from the referral
+    #: lookup. The lockout is always time based; nothing disables an account.
+    "auth.login_locked_out",
+    #: Failed sign-ins across **every** account crossed the cross-account
+    #: threshold. **Nobody was locked out by it** -- the row carries
+    #: `locked_out: False` and exists because a wide spray trips no per-key
+    #: budget and would otherwise leave no trace at all. One row per window,
+    #: and no account or address on it: the signal is the aggregate, and there
+    #: is no single subject to name.
+    #:
+    #: It must be in this closed set or the row is silently dropped --
+    #: `record_refusal` swallows every exception by design, so an unregistered
+    #: action produces no row and no error, which is the worst outcome for an
+    #: alarm. A test asserts the row is really written.
+    "auth.login_failure_alarm",
     "person.resolve",
     "person.read",
     "person.merge",
