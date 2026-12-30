@@ -59,6 +59,11 @@ ACTIONS = (
     "person.match_decide",
     "consent.record",
     "consent.withdraw",
+    #: A consent queued on a phone before a withdrawal and replayed after it.
+    #: The permission stays withdrawn and the replay is recorded as refused,
+    #: because "what happened to this consent?" must have an answer and
+    #: silence is the one answer docs/SECURITY.md 14.3 exists to prevent.
+    "consent.replay_refused",
     "consent.read",
     "screening.submit",
     "screening.read",

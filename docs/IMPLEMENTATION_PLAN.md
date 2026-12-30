@@ -43,6 +43,38 @@ Exit: schema DDL agreed, instrument and content formats published, CI green on t
 
 Dependency order. Items 1.1–1.3 can proceed before the instrument specification arrives; 1.4 cannot.
 
+### Status on 30 December 2026, read from the code
+
+Every verdict below was checked against the tree, not against the prose in the rows that follow. Where the two disagree, this table is the later reading. The rows themselves still describe the design accurately and are left alone.
+
+| # | Item | Verdict | What is left |
+|---|---|---|---|
+| 1.1 | Rules engine | **Built** | — |
+| 1.2 | Instrument tables + loader | **Built** | — |
+| 1.3 | Schema v2 core | **Built** | — |
+| 1.4 | Instrument version one loaded | **Built, clinically incomplete** | v1 **and** v1.1 are approved and loaded; v1.1 is live. Every citation in both reads `TODO-CLINICAL`. PR #66 carries no review or comment from the Clinical Lead, so there is no sign-off where `CONTRIBUTING.md` requires one. |
+| 1.5 | v2 screening service + route | **Partial** | The pipeline is complete through the referral. Sending is not: the **facility email is enqueued** on the durable outbox, and nothing reaches a worker. `ScreeningOutcome.not_sent_reason` still returns the explanation rather than a message. Blocked on 1.6b. |
+| 1.6a | Content store — mechanism | **Built** | — |
+| 1.6b | Content store — the strings | **Planned, not started** | Verified by import: **none** of `tier_messages.py`, `advice_engine.py`, `explanation_shona.py`, `education_messages.py` or `notifications.py` imports `content_store`. Every patient-facing string is still hardcoded in those five files. Blocked on Gabriel authoring and approving the words; the engineering is the wiring, which is small. |
+| 1.7 | Identity resolution | **Built** | — |
+| 1.8 | Consent capture | **Partial** | Mechanism complete. Missing: the USSD keypress screen, the worker-facing opt-out, and the education gate's `miners`→`persons` mapping. **Plus a defect found 15 December** — a consent replayed after a withdrawal restores the permission (#76, #77). |
+| 1.9 | Model off the classification path | **Partial** | The behaviour is done: no router imports `ai_risk_engine`, and `test_one_classifier.py`, `test_screening_v2.py` and `test_v1_adapter.py` assert it in four places. Left: delete `services/ai_risk_engine.py`, `prompts/risk_engine_prompt.txt` and `tests/test_ai_risk_engine.py`. That deletion also closes the open `risk_engine_prompt.txt` row in `docs/FIGURES.md`, which still holds two unverified figures. |
+| 1.10 | Referrals rekeyed to results | **Built** | — |
+| 1.11 | v1 adapter | **Partial** | `services/v1_compat.py` exists and the v1 routes are served. **`GET /api/dashboard/today` still inner-joins `Miner` and `Screening`**, so it drops every v2 referral: measured on production on 30 December, `refer_now.count` reports 16 where 22 is correct — six RED, still-open v2 referrals dropped. |
+| 1.12 | Drop v1 tables | **Planned** | No `drop_v1` migration exists. Waits on 1.14 and 1.15 landing on v2 and the adapter being deleted. |
+| 1.13 | Role model + audit log | **Partial** | Backend built: seven roles, scoped helpers that narrow to nothing on a missing scope, append-only audit. Left: the v1 Bearer routes move to capability checks with the adapter, and the **device credential** the app needs (V2_GAPS Q2) does not exist. |
+| 1.14 | Mobile: interpreter first, UI second | **Partial** (Takudzwa) | Server half built. App half merged 11 December behind a Settings switch, **off by default**, and not device-tested. |
+| 1.15 | Dashboard on v2 | **Partial** (Takudzwa) | Server half built. Dashboard still reads v1. |
+| 1.16 | Tests | **Partial** | Channel equivalence built. Remaining: the USSD route reaching the v2 pipeline, which is 1.9's last clause and `USSD_V2_ENABLED` being off. |
+
+**Three items are not in the original table and are now blocking.** They are carried in `docs/WORKPLAN_2027Q1.md`:
+
+| Item | Why it is here |
+|---|---|
+| Demonstration content on production | 65 messages and the CORE consent text, English only, written for the 11 December demonstration. `scripts/pilot_readiness.py` fails while they exist. Issue #73. **No real screening may be taken until it exits zero.** |
+| Rate limiting on the public referral lookup | Not implemented. `routers/referral_lookup.py` says so in its own comments: the audit log is the only control, and an unauthenticated caller can add one row per attempt to it. Six-character code space, no login. |
+| `python-jose` | Unmaintained; `requirements.txt` line 5. Needs replacing with a maintained JWT library, algorithms still pinned. |
+
 | # | Item | Files touched | Effort | Blocks | Before real data |
 |---|---|---|---|---|---|
 | 1.1 | **Rules engine. Built.** — pure module: `(instrument, answers, previous_answers) → results per condition` with scores, tiers, override flags, provenance. Predicate interpreter for the grammar in §6. No database access. | new `backend/services/rules_engine.py`, `backend/services/predicates.py`; tests `tests/test_rules_engine.py` using `TEST-INSTRUMENT` | 5 | 1.5, 1.8, 1.9, channel equivalence | Y |

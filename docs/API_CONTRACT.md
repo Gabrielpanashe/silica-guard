@@ -326,7 +326,7 @@ The field shapes are unchanged; what a v2 row puts in them is not:
 
 `"UNKNOWN"` is not one of the four tiers and is never produced by the clinical engine — it means the referral's result row could not be read. A client should show it as unresolved rather than mapping it to a colour; a wrong tier on a referral queue is worse than a visibly missing one. `dashboard/app.js` has no `tier-pill UNKNOWN` rule, so it already renders as an unstyled pill.
 
-**Still outstanding:** `GET /api/dashboard/today` **inner-joins** `Miner` and `Screening`, so it silently drops every v2 referral from `refer_now` rather than counting it. That route answers 200 throughout, which is why the 500 looked like an isolated problem. The mobile Home screen reads it. Pinned by a strict `xfail` in `backend/tests/test_dashboard_today_drops_v2_referrals.py`.
+**Fixed 30 December 2026.** `GET /api/dashboard/today` used to **inner-join** `Miner` and `Screening`, so it silently dropped every v2 referral from `refer_now` rather than counting it — it answered 200 throughout, which is why the sibling 500 looked like an isolated problem. It now outer-joins and reads the tier from whichever side produced it. See that route's own section below for what a v2 row puts in `miner_name` and `phone`.
 
 ### `PATCH /api/referrals/{referral_id}` — LIVE (new status lifecycle)
 
@@ -525,6 +525,26 @@ Every SMS sent by the backend (screening result, hospital pre-alert, referral re
 ## Dashboard
 
 ### `GET /api/dashboard/today` — LIVE (7 August 2026)
+
+**`refer_now` counts v2 referrals (30 December 2026, real bug fix).** The list was built with an inner join from `referrals` to `miners` and `screenings`. A v2 referral has neither — it is keyed to `result_id` and `person_id` — so every one was discarded **before the count was taken**. Measured on production: `refer_now.count` reported 16 where 22 was correct, six RED still-open v2 referrals missing, under-reporting by 27% since 11 December.
+
+**The response shape is unchanged.** What a v2 row puts in three fields is not:
+
+| field | v1 referral | v2 referral |
+|---|---|---|
+| `miner_name` | the miner's name | the person's **`participant_code`**, or `"(unidentified)"` |
+| `phone` | the number | **`""`** — an empty string, never a decrypted number |
+| `mine_site` | `miners.mine_site` | the session's registered site name, else its `site_text`, else `null` |
+
+**There is no telephone number on a v2 row, and that is deliberate.** This route is unauthenticated — the VHW app has no login, which is why it exists in this form. A v2 person's name and number are encrypted on `persons` and `contacts`, and decrypting either here would hand identified data to anyone who can reach the URL. `phone` is a required field, so it is `""` rather than `null`: the shape holds and a client renders nothing rather than the text "null".
+
+This is a real functional loss — a health worker cannot ring the miner back from this list for a v2 referral, and must act on the referral code instead. The remedy is the device credential and a scoped v2 worklist route (`docs/WORKPLAN_2027Q1.md`, A5 and A6), not decryption here.
+
+`tier` is always `"RED"` on this list, as before. A v2 referral whose result row cannot be read has no knowable tier, so it is **excluded rather than guessed at** — `"UNKNOWN"` cannot appear here, though it can on `GET /api/referrals`.
+
+`?site=` now also matches the session's registered site name and its free-text fallback; filtering on `miners.mine_site` alone would have put every v2 row back in the bin the outer join took it out of.
+
+See `docs/NOTE_FOR_TAKUDZWA_REFER_NOW_V2.md`.
 
 **Unauthenticated** — same deliberate precedent as `POST /api/screen` and `GET /api/workers/{phone}` (a VHW in the field has no dashboard login), and the same tradeoff as that route: returns miner names/phone numbers/tiers without a login, flagged for the same reason it's flagged there. Powers the mobile Home screen's live numbers (previously all hardcoded to 0 client-side): Screened Today, Refer Now, Watch, Today's Log.
 
@@ -773,6 +793,37 @@ The approved consent text version to show. Returns `consent_text_id`, `code`, `v
 `consent_text_id` is **required** and must name an *approved* text — §14.2 records the version displayed, and a row saying "agreed" with nothing attached is not evidence. `channel` is `APP`, `USSD` or `PAPER`.
 
 **All-or-nothing.** A half-recorded consent screen is worse than a failed one, because afterwards the missing permissions are indistinguishable from refusals. A `400` leaves nothing written.
+
+**`client_consent_uuid` and `decided_at` (new 30 December 2026, real bug fix).** Both optional, both only meaningful to a client that queues work offline.
+
+```json
+{
+  "person_id": 41,
+  "consent_text_id": 3,
+  "client_consent_uuid": "6f1c…-the-phone-s-own-id",
+  "decided_at": "2026-12-28T09:14:02",
+  "decisions": { "screening_and_referral": true }
+}
+```
+
+- **`client_consent_uuid`** makes a replay idempotent. Send the same one again and the same rows come back; no second row is written. `record_many` suffixes it per permission internally, so one screen is one identifier to the client and individually idempotent on the server.
+- **`decided_at` is when the *worker* decided**, as against when the server records it. Online the two are the same and it may be omitted.
+
+**Why this exists.** A consent queued before a withdrawal and replayed after it used to **silently restore the withdrawn permission**: `record()` appended unconditionally and `_standing()` took the newest non-withdrawn row, so the replay became the standing grant. The phone cannot know a withdrawal happened. Server time cannot settle it either, because the replay genuinely does arrive later — only `decided_at` can.
+
+**New response code: `409`.** A grant decided before a later withdrawal is refused. The withdrawal stands, and the refusal is recorded in the audit log as `consent.replay_refused` — not dropped, because "what happened to this consent?" must have an answer (`docs/SECURITY.md` §14.3).
+
+> **A `409` here means the entry should be dropped from the queue, not retried.** It is not a `400`: the request was well-formed and the world moved on.
+
+**How the server decides, in three cases:**
+
+| what the client sends | treated as | result after a withdrawal |
+|---|---|---|
+| `decided_at` | that time | honoured if later than the withdrawal, `409` if earlier |
+| `client_consent_uuid` but no `decided_at` | a queued replay that did not say when | **`409`** — fails closed |
+| neither | a caller that does not queue, deciding now | **honoured** |
+
+The third row matters as much as the second: a worker who withdraws and later changes their mind in person must be able to grant again, and the first version of this rule refused exactly that.
 
 A **refusal is recorded as deliberately as a grant**: "asked and declined" is the answer an ethics committee wants, and it stops the same question being asked at every visit.
 
