@@ -27,7 +27,11 @@ def _session(client):
 
 
 def _queue(db, *, key="referral.facility.email:SG-TEST1", referral_id=1,
-           recipient=outbox.DEMO_RECIPIENT, now=NOW):
+           recipient=None, now=NOW):
+    # Resolved at CALL time, not at def time. A default argument is evaluated
+    # once at import, which is how this helper came to queue to one address
+    # while the gate checked another.
+    recipient = recipient if recipient is not None else outbox.demo_recipient()
     return outbox.enqueue(
         db, kind=outbox.KIND_FACILITY_EMAIL, recipient=recipient,
         subject="SilicaGuard referral SG-TEST1", body="body text",
