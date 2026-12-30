@@ -676,6 +676,19 @@ class ConsentRecord(Base):
     #: Set when a permission is later withdrawn. The original row is kept:
     #: the retention and withdrawal mechanism must be demonstrable (§14.3).
     withdrawn_at = Column(DateTime)
+    #: The phone's own identifier for this decision, so replaying a queued
+    #: consent after a lost response is idempotent instead of writing a second
+    #: row. Nullable: USSD and the dashboard do not queue, and every row
+    #: written before `0014` has none.
+    client_consent_uuid = Column(String, index=True)
+    #: **When the worker decided, as against when the server recorded it.**
+    #: These are the same thing online and are not offline, and the difference
+    #: is the whole of the replay defect: a consent queued before a withdrawal
+    #: and replayed after it arrives with `recorded_at` later than the
+    #: withdrawal, so by server time alone it looks like the newer decision.
+    #: It is not. Nullable, and absence is treated as "no evidence it was
+    #: decided earlier", which fails closed -- see `services/consent.py`.
+    decided_at = Column(DateTime)
 
     person = relationship("Person")
 
@@ -685,6 +698,17 @@ class ConsentRecord(Base):
             "'contact_by_message','education_broadcast','research_and_statistics',"
             "'employer_disclosure')",
             name="ck_consent_permission",
+        ),
+        #: One row per client decision. A unique INDEX rather than a
+        #: constraint, for the reason `consent_texts` gives: it arrives by
+        #: ALTER and SQLite cannot add a constraint that way, so a
+        #: database-level constraint would exist on PostgreSQL only (§16.2).
+        Index(
+            "uq_consent_records_client_uuid",
+            "client_consent_uuid",
+            unique=True,
+            sqlite_where=text("client_consent_uuid IS NOT NULL"),
+            postgresql_where=text("client_consent_uuid IS NOT NULL"),
         ),
     )
 

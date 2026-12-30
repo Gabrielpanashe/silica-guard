@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from database import format_datetime, get_db
@@ -189,29 +189,93 @@ def dashboard_today(site: Optional[str] = None, db: Session = Depends(get_db)):
         for s, m in db.execute(todays_log_stmt).all()
     ]
 
+    # **Outer joins, not inner.** A referral created by the v2 pipeline is keyed
+    # to `result_id` and `person_id` and has no `miner_id` or `screening_id`, so
+    # the inner joins this replaced discarded every one of them *before the
+    # count was taken*. Measured on production on 30 December 2026: this route
+    # reported 16 where 22 was correct -- six RED, still-open v2 referrals
+    # dropped -- and it answered 200 throughout, which is why it went nineteen
+    # days unnoticed while the sibling 500 on `GET /api/referrals` was fixed in
+    # a day. A queue that errors gets fixed; a count that is quietly wrong does
+    # not.
     refer_now_stmt = (
-        select(Referral, Miner, Screening)
-        .join(Miner, Miner.id == Referral.miner_id)
-        .join(Screening, Screening.id == Referral.screening_id)
-        .where(Referral.status.in_(_OPEN_REFERRAL_STATUSES), Screening.tier == "RED")
+        select(Referral, Miner, Screening, ScreeningResult, Site, ScreeningSession, Person)
+        .outerjoin(Miner, Miner.id == Referral.miner_id)
+        .outerjoin(Screening, Screening.id == Referral.screening_id)
+        .outerjoin(ScreeningResult, ScreeningResult.id == Referral.result_id)
+        .outerjoin(ScreeningSession, ScreeningSession.id == ScreeningResult.session_id)
+        .outerjoin(Site, Site.id == ScreeningSession.site_id)
+        .outerjoin(Person, Person.id == Referral.person_id)
+        .where(
+            Referral.status.in_(_OPEN_REFERRAL_STATUSES),
+            # The tier comes from whichever side of the pipeline produced it.
+            or_(Screening.tier == "RED", ScreeningResult.tier == "RED"),
+        )
         .order_by(Referral.deadline.asc())
     )
     if site_key:
-        refer_now_stmt = refer_now_stmt.where(func.lower(Miner.mine_site) == site_key)
-    refer_now_items = [
-        ReferNowItem(
-            referral_id=r.id,
-            miner_name=m.name,
-            phone=m.phone,
-            mine_site=m.mine_site,
-            tier=s.tier,
-            status=r.status,
-            deadline=format_datetime(r.deadline),
-            referral_code=r.referral_code,
-            facility_name=r.hospital,
+        # A v2 referral's site is on its session, as a registered site or as
+        # the free-text fallback for an area with no registered name. Filtering
+        # on `miners.mine_site` alone would have put every v2 row back in the
+        # bin the outer join just took it out of.
+        refer_now_stmt = refer_now_stmt.where(
+            or_(
+                func.lower(Miner.mine_site) == site_key,
+                func.lower(Site.name) == site_key,
+                func.lower(ScreeningSession.site_text) == site_key,
+            )
         )
-        for r, m, s in db.execute(refer_now_stmt).all()
-    ]
+
+    refer_now_items = []
+    for r, m, scr, res, site, sess, person in db.execute(refer_now_stmt).all():
+        if m is not None:
+            # v1: the miner row carries both, and this route has always
+            # returned them (see this function's docstring on that tradeoff).
+            name, phone, mine_site = m.name, m.phone, m.mine_site
+        else:
+            # v2: **the participant code, never a decrypted name, and no
+            # telephone number at all.** This route is unauthenticated. The
+            # name and number live encrypted on `persons` and `contacts`, and
+            # decrypting either here would hand identified data to anyone who
+            # can reach the URL -- a wider version of the defect `CLAUDE.md`
+            # records for 3 November, where any valid token could read a name.
+            #
+            # `phone` is a required field on `ReferNowItem`, so it is an empty
+            # string rather than null: the response shape is unchanged and a
+            # client rendering it shows nothing instead of the text "null".
+            # **This is a real functional loss** -- a health worker cannot ring
+            # the miner back from this list -- and it is the correct trade
+            # until the device credential (workplan A5) and the scoped v2
+            # worklist (A6) exist. Noted for Takudzwa in
+            # `docs/NOTE_FOR_TAKUDZWA_REFER_NOW_V2.md`.
+            name = person.participant_code if person is not None else "(unidentified)"
+            phone = ""
+            mine_site = (site.name if site is not None else None) or (
+                sess.site_text if sess is not None else None
+            )
+
+        # Defensive, and unreachable by construction: the WHERE clause already
+        # required a RED tier on one side or the other, so neither can be
+        # missing here. Kept so that widening the filter later cannot start
+        # guessing a tier -- a wrong tier on a referral queue is worse than a
+        # visibly missing one.
+        tier = (scr.tier if scr is not None else None) or (
+            res.tier if res is not None else None
+        ) or "UNKNOWN"
+
+        refer_now_items.append(
+            ReferNowItem(
+                referral_id=r.id,
+                miner_name=name,
+                phone=phone,
+                mine_site=mine_site,
+                tier=tier,
+                status=r.status,
+                deadline=format_datetime(r.deadline),
+                referral_code=r.referral_code,
+                facility_name=r.hospital,
+            )
+        )
 
     latest_screening_id_subq = (
         select(Screening.id)

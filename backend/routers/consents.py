@@ -37,7 +37,7 @@ from models_v2 import (
 from routers.auth import request_id, require
 from services import audit, consent, identity
 from services.authz import Principal
-from services.consent import ConsentError
+from services.consent import ConsentError, ConsentReplayRefused
 
 router = APIRouter(prefix="/api/v2", tags=["consent"])
 
@@ -125,7 +125,17 @@ def record_consent(payload: ConsentDecisionsIn, db: Session = Depends(get_db)):
             channel=payload.channel,
             session_id=payload.session_id,
             recorded_by=payload.recorded_by,
+            client_consent_uuid=payload.client_consent_uuid,
+            decided_at=payload.decided_at,
         )
+    except ConsentReplayRefused as exc:
+        # 409, not 400, and the order of these two blocks matters because
+        # ConsentReplayRefused is a ConsentError. "You may not" and "this is
+        # stale" are different things to a phone holding a queue: a 400 says
+        # the request was malformed and invites a fix, a 409 says the world
+        # moved on and the entry should be dropped, not retried.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
     except ConsentError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
