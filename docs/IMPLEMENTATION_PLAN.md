@@ -73,7 +73,7 @@ Every verdict below was checked against the tree, not against the prose in the r
 |---|---|
 | Demonstration content on production | 65 messages and the CORE consent text, English only, written for the 11 December demonstration. `scripts/pilot_readiness.py` fails while they exist. Issue #73. **No real screening may be taken until it exits zero.** |
 | Rate limiting on the public referral lookup | Not implemented. `routers/referral_lookup.py` says so in its own comments: the audit log is the only control, and an unauthenticated caller can add one row per attempt to it. Six-character code space, no login. |
-| `python-jose` | Unmaintained; `requirements.txt` line 5. Needs replacing with a maintained JWT library, algorithms still pinned. |
+| ~~`python-jose`~~ **Done, 31 December 2026.** | Replaced by PyJWT, algorithms still pinned. It was not only unmaintained — no release since 3.5.0 on 28 May 2025 — but carried PYSEC-2026-4298, rated critical, **with no fixed version**, which `ci.yml` had been suppressing. `ecdsa` and its own unfixed advisory left with it, and the dependency audit now suppresses nothing. |
 
 | # | Item | Files touched | Effort | Blocks | Before real data |
 |---|---|---|---|---|---|

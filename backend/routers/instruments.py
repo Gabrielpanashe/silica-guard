@@ -30,14 +30,14 @@ instrument nobody outside the team can read is an instrument nobody outside
 the team can check.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database import get_db
 from db_models import Instrument
 from models_v2 import InstrumentOut
-from services import instrument_store
+from services import http_cache, instrument_store
 from services.instrument_store import InstrumentLoadError
 #: One definition, in the module that uses it to decide which questions a
 #: screening was required to answer.
@@ -83,9 +83,16 @@ def get_active_instrument(
             "guessed."
         ),
     ),
+    request: Request = None,
+    response: Response = None,
     db: Session = Depends(get_db),
 ):
     """The highest approved version of an instrument, whole.
+
+    Supports `If-None-Match`. This is the largest response the API serves --
+    the whole clinical definition, with wording inlined when `language` is
+    given -- and it is what a handset must have before it can screen at all,
+    so it is the fetch most worth not repeating on a bad line.
 
     `404` when nothing is approved, which is the state until instrument
     version one lands (item 1.4) and is correct rather than an error
@@ -129,7 +136,7 @@ def get_active_instrument(
     if language:
         wording, missing = _wording_for(db, document, language)
 
-    return InstrumentOut(
+    payload = InstrumentOut(
         code=document["code"],
         version=document["version"],
         status=document["status"],
@@ -143,6 +150,7 @@ def get_active_instrument(
         wording_language=language if language else None,
         wording_missing=missing,
     )
+    return http_cache.conditional(request, response, payload)
 
 
 def _wording_for(db: Session, document: dict, language: str) -> tuple[dict, list]:

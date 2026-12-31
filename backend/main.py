@@ -11,6 +11,7 @@ logging.basicConfig(level=logging.INFO)
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 from database import database_reachable, init_db, log_schema_drift, missing_schema
@@ -160,6 +161,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SilicaGuard API", lifespan=lifespan)
 
+# Compress anything over 500 bytes. The two routes a handset must fetch before
+# it can screen -- the instrument document and the content catalogue -- are the
+# largest the API serves and are almost entirely repeated JSON keys, which is
+# the best case for gzip. On a gold-panning area's connection that is the
+# difference between a fetch completing and a fetch timing out.
+#
+# `compresslevel=6` rather than the library default of 9. Nine costs noticeably
+# more CPU for a few per cent of size, and this runs on a free-tier instance
+# with a fraction of a core that also has to wake from sleep inside the
+# request. Six is the usual knee of that curve.
+#
+# Added ABOVE the CORS block on purpose: `add_middleware` puts the most
+# recently added layer outermost, so writing it here leaves CORS outermost and
+# keeps gzip from wrapping a CORS rejection.
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -249,6 +266,23 @@ def health(recheck: bool = False):
     from services import rate_limit
 
     body["lookup_limiter"] = rate_limit.snapshot()
+    # The login limiter, 30 December 2026. Two modes rather than one: the
+    # account budget is keyed by an HMAC of the email and enforces, while the
+    # address budget is keyed by the caller address and observes until
+    # `tools/xff_probe/` confirms the proxy hop count. Reported separately so
+    # the live state is readable without reading configuration, and so
+    # `limiter_failures > 0` -- which on this surface means logins are being
+    # **refused**, not allowed -- is visible from outside.
+    from services import login_rate_limit
+
+    body["login_limiter"] = login_rate_limit.snapshot()
+    # Whether the identity keys are present. Additive for the same reason:
+    # login now needs `IDENTITY_HMAC_KEY` to key its account budget, so a
+    # server missing it refuses every sign-in, and that must be visible
+    # before a demonstration rather than at the sign-in box.
+    from services import crypto
+
+    body["identity_keys"] = "ok" if crypto.keys_configured() else "missing"
     # Additive, 16 November 2026. The v1 adapter (items 1.9 and 1.11) is
     # built and dormant, and what it is waiting for is not visible from
     # outside -- the same class of problem as `schema`, which was added
