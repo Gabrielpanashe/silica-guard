@@ -97,14 +97,18 @@ Stage 2 defects → A1 → C1 → C5 → B2 → B1 → A6 → A5 → B4 → A4 �
 
 | # | Item | Effort | Blocked on | Before first patient? |
 |---|---|---|---|---|
-| B1 | USSD sessions persisted | 3 | nobody | **Yes** |
-| B2 | ETag, If-None-Match, gzip, payload size test | 1.5 | nobody | No |
+| B1 | USSD sessions persisted | 3 | **Gabriel** for three strings | **Yes** |
+| B2 | ~~ETag, If-None-Match, gzip, payload size test~~ **Done 31 December 2026** | 1.5 | nobody | No |
 | B3 | Roster pre-sync for outreach | 2 | A5 | No |
 | B4 | Ministry feedback: facilities, sites, age and sex | 5 | **Gabriel** for the v1.2 draft | Partly |
 
-**B1.** A table rather than process memory, so a session resumes, a gateway retry is idempotent, and a database outage ends with a clean END message the worker can act on. That message is `content/EXCEPTIONS.md` entry 1 and is **already reviewed as an exception** — it is the one string that cannot come from the store, because the store is the database. Per-question timestamps give drop-off analysis. The turn budget stays: under 3 s, hard ceiling well under 10 s, and no language-model call inside a session.
+**B1 — built 31 December 2026 except the words, and this entry had one thing wrong.** `ussd_sessions` (migration `0016`) carries the state for `services/ussd_v2.py`: a session resumes, a retried turn replays the stored screen without advancing, per-question timestamps survive the screening, and a database outage now ends with a screen rather than a `500` — the session factory was called *outside* the `try`, so an unreachable database reached the worker as Africa's Talking's own error page, which is the defect `content/EXCEPTIONS.md` entry 1 describes.
 
-**B2.** `ETag`/`If-None-Match` on the instrument and content routes so a phone on a bad line re-fetches nothing it already has, gzip, and a test that a screening payload stays under 5 KB.
+**The correction: entry 1 is reviewed as an *exception*, and its text is explicitly not authored.** The entry says so in its own words — the English draft is Gabriel's and the Shona and Ndebele must be authored by a first-language health communicator, never translated. So the constant that ships is still developer-written English, marked `TODO-CLINICAL`, and `docs/NOTE_FOR_GABRIEL_USSD_STRINGS.md` lists the three codes. **Gabriel is on this item**, which this row did not say.
+
+Two other things remain: *explicit resumption* — a dropped caller is resumed silently rather than offered continue-or-start-again — and the prototype `services/ussd_handler.py`, which keeps its dictionary and is what `USSD_V2_ENABLED=false` leaves live today. It is retired by A2/A3 rather than migrated.
+
+**B2 — done 31 December 2026.** `ETag`/`If-None-Match` and gzip on `GET /api/v2/instrument/active` and `GET /api/v2/content`, and the 5 KB screening-payload ceiling is now a test rather than a sentence in `CLAUDE.md`. The digest is taken over the response **body**, not over a version number: approved wording changes without the instrument version moving, so a version-derived validator would let a handset hold superseded clinical text indefinitely. `generated_at` is excluded from it, or no conditional request would ever have matched.
 
 **B4 — from the Ministry's feedback.** Facilities gain coordinates and a service list; nearest suitable facility by straight-line distance in pure Python, no paid map API on the server; SMS directions by message code with a landmark and an optional maps link. Sites gain a GPS point, a ward and a local name, because many areas have no registered name. Age band and sex fields prepared for **instrument v1.2, which stays draft until Gabriel approves it** — the fields can be built; their clinical use cannot be assumed.
 
@@ -118,14 +122,14 @@ Stage 2 defects → A1 → C1 → C5 → B2 → B1 → A6 → A5 → B4 → A4 �
 | C2 | Error monitoring and structured logging | 2 | nobody | **Yes** |
 | C3 | Backup plan and a scripted restore drill | 2 | nobody | **Yes** |
 | C4 | Retention, withdrawal, breach plan, DPO pack | 3 | Ministry (DPO) | **Yes** |
-| C5 | Replace `python-jose` | 1 | nobody | **Yes** |
+| C5 | ~~Replace `python-jose`~~ **Done 31 December 2026** | 1 | nobody | **Yes** |
 | C6 | Staging blueprint | 2 | Panashe for the dashboard steps | No, but it is overdue |
 
 **C1 — the most exposed surface in the system.** No login, a six-character code space, and `routers/referral_lookup.py` states in its own comments that rate limiting is Phase Two and the audit log is the only control until then. It also notes the cost: an unauthenticated caller can add one audit row per attempt. So the current state is an unbounded write amplification on an unauthenticated route, mitigated only by detection. Needs a limiter, a lockout, and a bound on what a miss can write.
 
 **C3.** The 11 December backup is proof the mechanism works — `pg_dump` custom format, restored into a throwaway database with row counts matching exactly. What does not exist is a *schedule* and a *drill*. The drill runs against a scratch database, never production.
 
-**C5.** `python-jose[cryptography]` is unmaintained, `requirements.txt` line 5. Keep algorithms pinned through the swap; the risk here is a library that accepts `alg: none` or an unexpected algorithm.
+**C5 — done 31 December 2026, and worse than this entry said.** `python-jose[cryptography]` was not only unmaintained (no release since 3.5.0, 28 May 2025): it carried **PYSEC-2026-4298 / GHSA-3qf3-8w2g-rqmx, rated critical, with no fixed version** — DER-encoded public keys accepted as HMAC secrets, so a holder of the service public key can forge HS256 tokens *when the caller does not restrict algorithms*. `ci.yml` had been suppressing it, with the correct observation that `auth.py` pins `algorithms=["HS256"]`. **A security argument resting on one keyword argument is a standing invitation to a future edit.** Replaced by PyJWT, which has no runtime dependencies on 3.12; `ecdsa` and `rsa` went with it, and with `ecdsa` the second suppression. Unsuppressed, the audit reported three findings in two packages before and reports none after.
 
 **C6 — staging.** Item 0.5 from Phase Zero, still unbuilt, and the reason the Ministry demonstration ran against production. Needs a real Blueprint-synced `render.yaml` for a staging service with **separate** Africa's Talking and Gemini credentials, plus a checklist of the dashboard steps only Panashe can do. Note that `render.yaml` governs nothing today: the live service was created through the REST API and never Blueprint-synced.
 

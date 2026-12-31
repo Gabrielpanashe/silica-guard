@@ -16,14 +16,17 @@ Numbering is allocated through the regulator and then provisioned separately by 
 
 By default USSD is billed to the subscriber. If it costs the miner anything, he will not do it, and the channel will look like a design failure when it is a pricing failure. Required: a **reverse-billed or toll-free shortcode**, which needs a commercial agreement with each operator. This ranks above hardware donations in every operator conversation.
 
-### Session persistence — Planned (Phase Two)
+### Session persistence — Built 31 December 2026 on the v2 handler, still Planned on the prototype
 
 Networks terminate a USSD session at around 180 seconds total, each turn well inside 10 seconds. Ten or more questions means ten or more round trips, and the slowest users are precisely the target population.
 
-- Move session state out of process memory into the database. **Today** `backend/services/ussd_handler.py:17` holds sessions in an in-memory dictionary: it fails on restart, fails when the hosting tier spins the instance down, fails with more than one worker process, and cannot support resumption.
-- Build explicit resumption: a dropped caller who dials back is offered continue or start again; partial sessions retained for a defined window; **a partially answered instrument never produces a tier**.
-- Make the webhook idempotent — operators and aggregators retry, and a retried callback must not create a second session or screening. **Today**: no idempotency.
-- Define behaviour when the backend is unreachable: a health-gated graceful message rather than a raw network error. **Today**: none.
+**`ussd_sessions` (migration `0016`) holds one caller's progress for `services/ussd_v2.py`.** State is read from the table on every turn, so a restart, a free-tier sleep/wake or a second worker process costs nothing. `answers` is emptied the moment the screening submits — the authoritative copy is in `screening_answers`, committed before scoring — and `answer_times` is kept, because per-question timings are what make drop-off analysis possible and a timestamp is not clinical content. The telephone number is deliberately absent: the gateway supplies it on every turn, and §8.2 decision 2 is that a telephone number is never an identity key.
+
+- **Idempotent retries: Built.** Africa's Talking re-POSTs a turn it believes timed out, and its `text` field accumulates every keypress of the session — so an identical `text` is by definition the same turn, not a caller pressing a key twice, who would send a longer string. The stored screen is replayed and `step` does not advance, which is what stops a retry consuming an answer twice.
+- **A database outage ends with a screen: Built, and it was a real crash.** `handle()` called its session factory on the line *above* the `try`, so an unreachable database raised straight out of it, reached the router as a `500`, and reached the worker as Africa's Talking's own generic gateway error. One line moved, and a test keeps it moved.
+- **The words are not authored.** `content/EXCEPTIONS.md` entry 1 reviews the *exception* — that this one string cannot come from the store, because the store is the database — and says in the same breath that the English draft is the Clinical Lead's and the Shona and Ndebele must be authored by a first-language health communicator, never translated. The constant that ships is developer-written English marked `TODO-CLINICAL`. **This half of entry 1 is not closed**, and `docs/NOTE_FOR_GABRIEL_USSD_STRINGS.md` lists the three codes.
+- **Explicit resumption — still Planned.** A dropped caller is resumed silently rather than offered *continue or start again*, and a row older than `USSD_SESSION_STALE_MINUTES` (15) is treated as a new conversation. The offer, and the rule that **a partially answered instrument never produces a tier**, are not built. The second is currently true by construction — `_finish` runs only after the last question — but it is not asserted anywhere.
+- **The prototype still loses sessions.** `services/ussd_handler.py:17` keeps its dictionary, and it is what `USSD_V2_ENABLED=false` leaves live on production today. It is retired by A2/A3 rather than migrated, so this was built on the handler that will be live; until that flag is set, **the live shortcode path still fails on restart, on a spin-down and on a second worker.** Stated rather than implied by the heading above.
 
 ### The per-turn budget — Built 10 November 2026, and it was being broken
 

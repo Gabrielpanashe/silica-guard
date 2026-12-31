@@ -19,12 +19,12 @@ is the one thing this store exists to make impossible.
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models_v2 import ContentCatalogueOut, MessageOut
-from services import content_store
+from services import content_store, http_cache
 
 router = APIRouter(prefix="/api/v2", tags=["content"])
 
@@ -41,8 +41,14 @@ def get_content(
             "this is a sound watermark for an incremental client refresh."
         ),
     ),
+    request: Request = None,
+    response: Response = None,
     db: Session = Depends(get_db),
 ):
+    """Supports `If-None-Match`: a handset on a bad line re-downloads nothing
+    it already holds. `generated_at` is excluded from the `ETag` -- it changes
+    on every request and says nothing about the content, so hashing it would
+    make every conditional request miss."""
     if language not in content_store.LANGUAGES:
         raise HTTPException(
             status_code=400,
@@ -68,9 +74,12 @@ def get_content(
             watermark = watermark.astimezone(timezone.utc).replace(tzinfo=None)
 
     rows = content_store.catalogue(db, language=language, channel=channel, since=watermark)
-    return ContentCatalogueOut(
+    catalogue = ContentCatalogueOut(
         language=language,
         count=len(rows),
         messages=[MessageOut(**row) for row in rows],
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    return http_cache.conditional(
+        request, response, catalogue, ignore=("generated_at",)
     )

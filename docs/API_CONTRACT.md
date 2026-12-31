@@ -60,7 +60,30 @@ No auth required to call this.
 { "access_token": "eyJhbGciOi...", "role": "hospital" }
 ```
 
-**Errors**: `401` invalid credentials.
+**Errors**: `401` invalid credentials. `503` when the server cannot evaluate the attempt.
+
+**Rate limited and locked out since 30 December 2026.** Two budgets — one keyed by a keyed HMAC of the normalised email, one by the caller address — with a time-based lockout. The response shape does **not** change:
+
+- **A locked-out caller gets the same `401` and the same `{"detail": "Invalid credentials"}`** as a wrong password and as an unknown account, with **no `Retry-After` header and no budget information of any kind.** Deliberately unlike the lookup's `429`: a distinct answer would confirm the account exists and that the guessing was noticed. **A client cannot detect a lockout and must not try to infer one** — see `docs/NOTE_FOR_TAKUDZWA_LOGIN_LOCKOUT.md`.
+- **`503`** means the limiter could not answer, or `IDENTITY_HMAC_KEY` is not set on the server. It fails **closed**: `{"detail": "Sign-in is temporarily unavailable on this server. No attempt has been recorded against this account."}`. `GET /api/health` reports `identity_keys` and `login_limiter`.
+- **The account budget enforces; the address budget ships in `observe`** until `tools/xff_probe/` confirms the proxy hop count. Configurable: `LOGIN_ACCOUNT_RATE_LIMIT_MODE`, `LOGIN_ADDRESS_RATE_LIMIT_MODE`, `LOGIN_ACCOUNT_MAX_FAILURES`, `LOGIN_ADDRESS_MAX_FAILURES`, `LOGIN_FAILURE_WINDOW`, `LOGIN_LOCKOUT_SECONDS`, `LOGIN_RATE_LIMIT_ENABLED=false`. State is in memory, so limits are **per instance**.
+- **A cross-account alarm, added 31 December 2026, which changes nothing a
+  client sees.** Failed sign-ins are counted across every account and address;
+  above `LOGIN_GLOBAL_FAILURE_THRESHOLD` (default 50 in
+  `LOGIN_GLOBAL_FAILURE_WINDOW`, default 600s) one warning and one
+  `auth.login_failure_alarm` audit row are written per window. **It cannot
+  refuse, lock out or delay anybody** — a global threshold that blocked would
+  let an attacker shut the whole team out of the dashboard with unaimed
+  traffic. `LOGIN_GLOBAL_ALARM_ENABLED=false` turns it off, separately from
+  `LOGIN_RATE_LIMIT_ENABLED` so that disabling the limiter during an incident
+  does not also blind the alarm.
+- **`GET /api/health` → `login_limiter` gained two fields and renamed one**, on
+  the same date and before this surface had shipped anywhere: `global_alarm`
+  (`"on"`/`"off"` — not a mode, because the alarm cannot refuse and `observe`
+  and `enforce` would name identical behaviour) and `global_alarms` (a count).
+  The count was called `global_miss_alarms` in the unmerged first version;
+  there is no such thing as a miss on this route, and the lookup's own
+  `lookup_limiter.global_miss_alarms` is unchanged.
 
 Currently issues one of two demo roles: `hospital`, `cimas`, backed by env-var credentials (no `users` table yet). A `practitioner`/`clinical` role rename was floated in an earlier version but explicitly declined as not needed post-pivot (see `CLAUDE.md`) — don't build UI assuming those role names will arrive. The master doc's "four role views" dashboard concept (Section 16.3: MoHCC, NSSA, Cimas, Hospital) is a dashboard-side filtering question, not necessarily a backend role-rename — undecided, raise with the team before building against it.
 
@@ -616,6 +639,17 @@ Requires `Authorization: Bearer <token>`.
 
 Every approved patient-facing string in one language. A client caches this and renders from the cache, so the words a worker reads are the reviewed words whether or not the handset has coverage — **offline is the normal case** (§10.1).
 
+**Conditional GET, additive as of 31 December 2026.** Both this route and `GET /api/v2/instrument/active` answer with an `ETag` and honour `If-None-Match`, and both are gzipped above 500 bytes. **Nothing about the `200` body changed** — a client that ignores the headers behaves exactly as before.
+
+- **`ETag`** is a quoted, strong validator — a truncated SHA-256 of the response body under a canonical encoding (sorted keys, fixed separators), so the same content always produces the same tag whichever worker built it.
+- **`If-None-Match`** with a current tag returns **`304 No Content-Body`**, with the `ETag` repeated and an empty body. `*` matches, a `W/`-prefixed tag matches, and a comma-separated list is compared member by member.
+- **`Cache-Control: no-cache`**, which means *revalidate every time*, not *do not store*. A clinical instrument must never be served from a cache without asking — a superseded version is a wrong tier — but asking should be cheap, and a conditional request is what makes it cheap.
+- **It saves bandwidth, not server work.** The handler runs and the database is read; only then is the body hashed. A `304` costs the same inside the server as a `200` and costs a handset almost nothing. That is the trade, stated rather than implied.
+- **The tag is over the body, deliberately not over a version number.** Approved wording lives in its own versioned store (§8.4) and changes without the instrument version moving. A validator derived from `version` would let a handset hold superseded clinical text indefinitely with nothing to say so.
+- **`generated_at` is excluded from the `ETag`** on the content route. It changes on every request and says nothing about the content; hashing it would mean no conditional request ever matched and the feature would be inert while appearing to work.
+
+`docs/NOTE_FOR_TAKUDZWA_ETAG.md` has what the application should store and send.
+
 **Query parameters**
 
 | Name | Default | Meaning |
@@ -1055,6 +1089,8 @@ Clients pass `X-Request-Id` to correlate the audit rows one request writes, whic
 ### The active instrument — `GET /api/v2/instrument/active` — LIVE, no auth
 
 Master Reference §10.1. What the mobile application fetches before an outreach visit so the handset can run the same cascade with no connectivity — **offline is the normal case** — and what unblocks the JavaScript port of `services/predicates.py` (item 1.14a).
+
+**Conditional GET and gzip, additive as of 31 December 2026.** Identical to the content route's, documented in full under `GET /api/v2/content` above. This is the larger of the two and the one a handset cannot screen without, so it is the fetch most worth not repeating on a bad line. `channel` and `language` each produce a different entity and therefore a different `ETag`: `channel_questions` differs between `app` and `ussd`, and two languages sharing a validator would serve a handset the wrong text.
 
 | Parameter | Default | Meaning |
 |---|---|---|

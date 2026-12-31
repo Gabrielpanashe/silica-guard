@@ -164,28 +164,34 @@ jobs:
           python-version: "3.12.3"
       - run: pip install pip-audit
       - name: pip-audit
-        # Two advisories are suppressed below. Both are real, neither has a fix
-        # version, and neither is exploitable in this configuration. Each is
-        # suppressed individually, so any NEW advisory still blocks the merge,
-        # and each carries the condition that would make it live again.
+        # **Nothing is suppressed. Any finding at all blocks the merge.**
         #
-        #   PYSEC-2026-4298  python-jose <=3.5.0. HMAC key confusion: a holder
-        #     of the service public key can forge HS256 tokens WHEN THE CALLER
-        #     DOES NOT RESTRICT ALGORITHMS. backend/routers/auth.py:29 passes
-        #     algorithms=["HS256"] explicitly, which is the condition the
-        #     advisory requires to be absent. Removing that argument makes this
-        #     live -- do not.
+        # Two advisories were suppressed here until 31 December 2026, both
+        # without a fix version and both argued to be unreachable in this
+        # configuration:
         #
-        #   PYSEC-2026-1325  ecdsa 0.19.2. Minerva timing attack on P-256
-        #     signing. Pulled in transitively by python-jose[cryptography];
-        #     imported nowhere in this codebase, and the tokens are HS256
-        #     (symmetric), so no ECDSA signing happens. Upstream considers side
-        #     channel attacks out of scope and has no planned fix.
+        #   PYSEC-2026-4298  python-jose <=3.5.0, critical. HMAC key
+        #     confusion: a holder of the service public key can forge HS256
+        #     tokens WHEN THE CALLER DOES NOT RESTRICT ALGORITHMS. The
+        #     argument for suppressing it was correct -- auth.py pins
+        #     algorithms=["HS256"] -- and it rested on one keyword argument
+        #     that nobody could ever be allowed to delete.
+        #   PYSEC-2026-1325  ecdsa 0.19.2, pulled in only by
+        #     python-jose[cryptography]. Minerva timing attack on P-256
+        #     signing; upstream considers side channels out of scope.
         #
-        # Revisit both if authentication ever moves to an asymmetric algorithm,
-        # and drop the suppression the moment a fixed release exists.
+        # Both left with the library. python-jose was replaced by PyJWT, which
+        # has no runtime dependencies on 3.12, and `ecdsa` and `rsa` went with
+        # it. A suppression whose justification is "the caller passes the
+        # right argument" is a standing invitation to a future edit, and
+        # removing the dependency removed the invitation as well as the
+        # finding.
+        #
+        # If an advisory without a fix ever has to be suppressed again:
+        # suppress it individually, never with a blanket flag, and write the
+        # condition that would make it live beside it.
         run: |
-          python -m pip_audit --strict --desc -r backend/requirements.txt             --ignore-vuln PYSEC-2026-4298             --ignore-vuln PYSEC-2026-1325
+          python -m pip_audit --strict --desc -r backend/requirements.txt
 
   regression:
     name: Instrument regression suite
