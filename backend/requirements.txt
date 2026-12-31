@@ -2,7 +2,25 @@ fastapi
 uvicorn[standard]
 google-genai
 httpx
-python-jose[cryptography]
+# Token signing and verification. Was python-jose[cryptography] until
+# 31 December 2026; replaced because it has no release since 3.5.0 (28 May
+# 2025) and carries PYSEC-2026-4298 / GHSA-3qf3-8w2g-rqmx, rated critical,
+# **with no fixed version**. That advisory was suppressed in ci.yml with the
+# reason that `routers/auth.py` pins `algorithms=["HS256"]`, which is the
+# condition the flaw needs to be absent -- a correct argument that depended on
+# one keyword argument nobody may ever delete. Removing the library removes
+# the argument.
+#
+# It also removes `ecdsa` and `rsa`, which nothing else in this file needs
+# (verified with pip show: both were required-by python-jose alone), and with
+# `ecdsa` goes the second suppression, PYSEC-2026-1325. Both --ignore-vuln
+# lines are gone from ci.yml in the same change.
+#
+# PyJWT has **no runtime dependencies** on Python 3.12: `typing_extensions`
+# only below 3.11, and `cryptography` only for the `crypto` extra, which HS256
+# does not need. Floor is 2.10.1 so that CVE-2024-53861 (issuer check bypass,
+# fixed there) cannot be installed.
+pyjwt>=2.10.1,<3
 python-dotenv
 python-multipart
 pydantic
@@ -23,14 +41,15 @@ psycopg[binary]>=3.1,<4
 # Identifier protection (§16.2, item 1.7). Fernet for the recoverable form of
 # a telephone number and a name, beside an HMAC for lookup — see
 # backend/services/crypto.py. Declared explicitly rather than relied on as
-# python-jose[cryptography]'s extra: depending on another package's
-# dependency breaks the day that package changes transport, and
+# another package's extra -- it was python-jose[cryptography]'s until that
+# package was removed, which is precisely the day the argument predicted, and
 # tests/test_content_runtime_rule.py treats an undeclared runtime import as a
 # build failure for exactly that reason.
 # Floor is 50, not a lower version that would also work: PYSEC-2026-3552
 # (a PKCS#7 EnvelopedData Bleichenbacher oracle, introduced in 44.0.0) is
 # fixed in 50.0.0. Nothing here decrypts attacker-supplied EnvelopedData, so
 # it is not reachable from this code — but an advisory WITH a fix version gets
-# the upgrade, not a suppression. The two suppressions in ci.yml are there
-# because neither of those has a fix at all.
+# the upgrade, not a suppression. **ci.yml now suppresses nothing**: the two
+# that had no fix at all both belonged to python-jose and its `ecdsa`, and
+# both left with it.
 cryptography>=50,<51

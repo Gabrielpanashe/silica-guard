@@ -33,9 +33,9 @@ import hmac
 import os
 from datetime import datetime, timedelta, timezone
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -85,9 +85,24 @@ def get_current_user(
     """
     try:
         payload = jwt.decode(
-            credentials.credentials, _signing_key(), algorithms=[ALGORITHM]
+            credentials.credentials,
+            _signing_key(),
+            # **`algorithms` is not optional and must stay a one-item list.**
+            # It is what stops a caller choosing the algorithm by writing it
+            # into the token's own header -- including `alg: none`, which asks
+            # to be trusted with no signature at all. PyJWT refuses an
+            # algorithm absent from this list and refuses `none` unless it is
+            # named here, which it never will be. The library this replaced
+            # carried a critical advisory whose stated precondition was a
+            # caller that did *not* pass this argument.
+            algorithms=[ALGORITHM],
         )
-    except JWTError:
+    except jwt.PyJWTError:
+        # The base class for every PyJWT failure: a bad signature, an
+        # unexpected algorithm, an expired token, a malformed one. They are
+        # deliberately one answer to the caller -- which of them it was is
+        # information about the key and the clock, and a client can do nothing
+        # different with it.
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     return payload
 

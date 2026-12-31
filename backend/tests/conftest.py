@@ -10,7 +10,17 @@ from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-os.environ.setdefault("SECRET_KEY", "test-secret")
+# Long enough for HS256. It was `"test-secret"` -- eleven bytes -- until the
+# move from python-jose to PyJWT on 31 December 2026, which warns
+# `InsecureKeyLengthWarning` below the 32 bytes RFC 7518 3.2 asks for. The
+# warning is about a key this short, not about the test, and a suite that
+# models a configuration we would never ship is a suite that stops reporting
+# the problem. Still readable ASCII rather than a random literal, because
+# `test_crypto.py` asserts the suite commits no high-entropy string anywhere
+# and the secret scanner would be right to flag one.
+os.environ.setdefault(
+    "SECRET_KEY", "test-signing-key-deliberately-readable-not-random"
+)
 os.environ.setdefault("HOSPITAL_EMAIL", "hospital@silicaguard.health")
 os.environ.setdefault("HOSPITAL_PASSWORD", "hospital123")
 os.environ.setdefault("CIMAS_EMAIL", "cimas@silicaguard.health")
