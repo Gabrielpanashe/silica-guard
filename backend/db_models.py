@@ -1403,3 +1403,76 @@ class NotificationAttempt(Base):
     succeeded = Column(Integer, nullable=False, default=0, server_default=text("0"))
     error = Column(Text)
     duration_ms = Column(Integer)
+
+
+class UssdSession(Base):
+    """One caller's progress through a USSD self-screen, in the database.
+
+    Workplan item B1. It was a module-level dict in `services/ussd_v2.py`,
+    which `docs/CHANNELS.md` and that module's own docstring both recorded as
+    a known limitation: **it dies on restart, it does not survive the hosting
+    tier spinning down, and it does not work with more than one worker.** On a
+    free tier that sleeps after fifteen minutes of inactivity, a caller who
+    dials during a wake loses every answer already given and sees a screen
+    that has forgotten them.
+
+    **This is working state, not the clinical record.** The authoritative
+    answers are written by `services/screening_v2.screen()` into
+    `screening_answers`, committed before scoring (§10.3). A row here exists
+    only between the first keypress and the last, and `answers` is cleared the
+    moment the screening is submitted -- there is no second copy of a clinical
+    answer sitting in a session table after the session ends.
+
+    **The telephone number is deliberately absent.** Africa's Talking supplies
+    it on every turn, so there is nothing to store, and §8.2's decision 2 is
+    that a telephone number is never an identity key. A session table keyed by
+    the gateway's own `session_id` needs no identifier of its own.
+
+    `answer_times` is kept after `answers` is cleared, on purpose: per-question
+    timings are what make drop-off analysis possible -- *which* question a
+    caller abandons and how long they spent on it -- and a timestamp is not
+    clinical content.
+    """
+
+    __tablename__ = "ussd_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    #: Africa's Talking's session identifier, which is the natural key. Unique
+    #: so a retried turn cannot create a second row for one conversation.
+    session_id = Column(String, nullable=False, unique=True, index=True)
+
+    #: What the handler is waiting for: code, consent, question, done.
+    step = Column(String, nullable=False, default="code", server_default=text("'code'"))
+
+    person_id = Column(Integer, ForeignKey("persons.id"))
+    participant_code = Column(String)
+
+    #: Which question of the active instrument comes next.
+    question_index = Column(Integer, nullable=False, default=0, server_default=text("0"))
+
+    #: JSON `{question_code: value}` while the session is running, `{}` after
+    #: it submits. Text rather than JSON/JSONB because this schema targets both
+    #: SQLite and Postgres through one engine URL.
+    answers = Column(Text, nullable=False, default="{}", server_default=text("'{}'"))
+
+    #: JSON `{question_code: iso8601}`. Survives submission, unlike `answers`.
+    answer_times = Column(Text, nullable=False, default="{}", server_default=text("'{}'"))
+
+    #: The `client_session_uuid` handed to `screening_v2.screen()`, which is
+    #: what makes a duplicate submission safe.
+    client_session_uuid = Column(String)
+
+    #: THE IDEMPOTENCY PAIR. Africa's Talking re-POSTs a turn it believes
+    #: timed out, and its `text` field accumulates every keypress of the
+    #: session -- so an identical `text` is by definition the same turn, not a
+    #: caller pressing the same key twice. Replaying `last_response` without
+    #: advancing `step` is what stops a retry consuming an answer twice.
+    last_text = Column(Text)
+    last_response = Column(Text)
+
+    created_at = Column(DateTime, nullable=False, default=_utcnow, server_default=_NOW)
+    updated_at = Column(
+        DateTime, nullable=False, default=_utcnow, onupdate=_utcnow, server_default=_NOW
+    )
+    completed_at = Column(DateTime)

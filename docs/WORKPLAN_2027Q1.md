@@ -97,14 +97,18 @@ Stage 2 defects → A1 → C1 → C5 → B2 → B1 → A6 → A5 → B4 → A4 �
 
 | # | Item | Effort | Blocked on | Before first patient? |
 |---|---|---|---|---|
-| B1 | USSD sessions persisted | 3 | nobody | **Yes** |
-| B2 | ETag, If-None-Match, gzip, payload size test | 1.5 | nobody | No |
+| B1 | USSD sessions persisted | 3 | **Gabriel** for three strings | **Yes** |
+| B2 | ~~ETag, If-None-Match, gzip, payload size test~~ **Done 31 December 2026** | 1.5 | nobody | No |
 | B3 | Roster pre-sync for outreach | 2 | A5 | No |
 | B4 | Ministry feedback: facilities, sites, age and sex | 5 | **Gabriel** for the v1.2 draft | Partly |
 
-**B1.** A table rather than process memory, so a session resumes, a gateway retry is idempotent, and a database outage ends with a clean END message the worker can act on. That message is `content/EXCEPTIONS.md` entry 1 and is **already reviewed as an exception** — it is the one string that cannot come from the store, because the store is the database. Per-question timestamps give drop-off analysis. The turn budget stays: under 3 s, hard ceiling well under 10 s, and no language-model call inside a session.
+**B1 — built 31 December 2026 except the words, and this entry had one thing wrong.** `ussd_sessions` (migration `0016`) carries the state for `services/ussd_v2.py`: a session resumes, a retried turn replays the stored screen without advancing, per-question timestamps survive the screening, and a database outage now ends with a screen rather than a `500` — the session factory was called *outside* the `try`, so an unreachable database reached the worker as Africa's Talking's own error page, which is the defect `content/EXCEPTIONS.md` entry 1 describes.
 
-**B2.** `ETag`/`If-None-Match` on the instrument and content routes so a phone on a bad line re-fetches nothing it already has, gzip, and a test that a screening payload stays under 5 KB.
+**The correction: entry 1 is reviewed as an *exception*, and its text is explicitly not authored.** The entry says so in its own words — the English draft is Gabriel's and the Shona and Ndebele must be authored by a first-language health communicator, never translated. So the constant that ships is still developer-written English, marked `TODO-CLINICAL`, and `docs/NOTE_FOR_GABRIEL_USSD_STRINGS.md` lists the three codes. **Gabriel is on this item**, which this row did not say.
+
+Two other things remain: *explicit resumption* — a dropped caller is resumed silently rather than offered continue-or-start-again — and the prototype `services/ussd_handler.py`, which keeps its dictionary and is what `USSD_V2_ENABLED=false` leaves live today. It is retired by A2/A3 rather than migrated.
+
+**B2 — done 31 December 2026.** `ETag`/`If-None-Match` and gzip on `GET /api/v2/instrument/active` and `GET /api/v2/content`, and the 5 KB screening-payload ceiling is now a test rather than a sentence in `CLAUDE.md`. The digest is taken over the response **body**, not over a version number: approved wording changes without the instrument version moving, so a version-derived validator would let a handset hold superseded clinical text indefinitely. `generated_at` is excluded from it, or no conditional request would ever have matched.
 
 **B4 — from the Ministry's feedback.** Facilities gain coordinates and a service list; nearest suitable facility by straight-line distance in pure Python, no paid map API on the server; SMS directions by message code with a landmark and an optional maps link. Sites gain a GPS point, a ward and a local name, because many areas have no registered name. Age band and sex fields prepared for **instrument v1.2, which stays draft until Gabriel approves it** — the fields can be built; their clinical use cannot be assumed.
 
