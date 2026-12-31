@@ -639,6 +639,17 @@ Requires `Authorization: Bearer <token>`.
 
 Every approved patient-facing string in one language. A client caches this and renders from the cache, so the words a worker reads are the reviewed words whether or not the handset has coverage — **offline is the normal case** (§10.1).
 
+**Conditional GET, additive as of 31 December 2026.** Both this route and `GET /api/v2/instrument/active` answer with an `ETag` and honour `If-None-Match`, and both are gzipped above 500 bytes. **Nothing about the `200` body changed** — a client that ignores the headers behaves exactly as before.
+
+- **`ETag`** is a quoted, strong validator — a truncated SHA-256 of the response body under a canonical encoding (sorted keys, fixed separators), so the same content always produces the same tag whichever worker built it.
+- **`If-None-Match`** with a current tag returns **`304 No Content-Body`**, with the `ETag` repeated and an empty body. `*` matches, a `W/`-prefixed tag matches, and a comma-separated list is compared member by member.
+- **`Cache-Control: no-cache`**, which means *revalidate every time*, not *do not store*. A clinical instrument must never be served from a cache without asking — a superseded version is a wrong tier — but asking should be cheap, and a conditional request is what makes it cheap.
+- **It saves bandwidth, not server work.** The handler runs and the database is read; only then is the body hashed. A `304` costs the same inside the server as a `200` and costs a handset almost nothing. That is the trade, stated rather than implied.
+- **The tag is over the body, deliberately not over a version number.** Approved wording lives in its own versioned store (§8.4) and changes without the instrument version moving. A validator derived from `version` would let a handset hold superseded clinical text indefinitely with nothing to say so.
+- **`generated_at` is excluded from the `ETag`** on the content route. It changes on every request and says nothing about the content; hashing it would mean no conditional request ever matched and the feature would be inert while appearing to work.
+
+`docs/NOTE_FOR_TAKUDZWA_ETAG.md` has what the application should store and send.
+
 **Query parameters**
 
 | Name | Default | Meaning |
@@ -1078,6 +1089,8 @@ Clients pass `X-Request-Id` to correlate the audit rows one request writes, whic
 ### The active instrument — `GET /api/v2/instrument/active` — LIVE, no auth
 
 Master Reference §10.1. What the mobile application fetches before an outreach visit so the handset can run the same cascade with no connectivity — **offline is the normal case** — and what unblocks the JavaScript port of `services/predicates.py` (item 1.14a).
+
+**Conditional GET and gzip, additive as of 31 December 2026.** Identical to the content route's, documented in full under `GET /api/v2/content` above. This is the larger of the two and the one a handset cannot screen without, so it is the fetch most worth not repeating on a bad line. `channel` and `language` each produce a different entity and therefore a different `ETag`: `channel_questions` differs between `app` and `ussd`, and two languages sharing a validator would serve a handset the wrong text.
 
 | Parameter | Default | Meaning |
 |---|---|---|

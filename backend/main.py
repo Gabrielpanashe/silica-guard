@@ -11,6 +11,7 @@ logging.basicConfig(level=logging.INFO)
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 from database import database_reachable, init_db, log_schema_drift, missing_schema
@@ -159,6 +160,22 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SilicaGuard API", lifespan=lifespan)
+
+# Compress anything over 500 bytes. The two routes a handset must fetch before
+# it can screen -- the instrument document and the content catalogue -- are the
+# largest the API serves and are almost entirely repeated JSON keys, which is
+# the best case for gzip. On a gold-panning area's connection that is the
+# difference between a fetch completing and a fetch timing out.
+#
+# `compresslevel=6` rather than the library default of 9. Nine costs noticeably
+# more CPU for a few per cent of size, and this runs on a free-tier instance
+# with a fraction of a core that also has to wake from sleep inside the
+# request. Six is the usual knee of that curve.
+#
+# Added ABOVE the CORS block on purpose: `add_middleware` puts the most
+# recently added layer outermost, so writing it here leaves CORS outermost and
+# keeps gzip from wrapping a CORS rejection.
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
 app.add_middleware(
     CORSMiddleware,
