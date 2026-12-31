@@ -58,7 +58,14 @@ ENCRYPTION_KEY_VAR = "CONTACT_ENCRYPTION_KEY"
 #: Allowed `purpose` values. A closed set rather than a free string, so a
 #: typo becomes an error instead of a silently separate namespace whose rows
 #: can never be matched again.
-PURPOSES = ("phone", "national_id", "name")
+#: `login_email` is the one entry here that is **not** an identity column, and
+#: it is called out so nobody later reads it as one. It keys a rate-limit
+#: bucket for `POST /api/auth/login` -- an operational use, never joined to a
+#: person, never stored on `persons`, and never a matching key. It is here
+#: rather than hashed with a key of its own because domain separation already
+#: makes a collision across purposes impossible, and a second key would be a
+#: second thing to configure, rotate and forget.
+PURPOSES = ("phone", "national_id", "name", "login_email")
 
 
 class KeyMissingError(RuntimeError):
@@ -149,10 +156,22 @@ def normalise_name(value: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def normalise_email(value: str) -> str:
+    """Lower-cased and trimmed. Nothing cleverer, deliberately.
+
+    Gmail's dots-and-plus-addressing rules are not applied: two spellings of
+    one mailbox getting two rate-limit buckets is a tolerable inefficiency,
+    whereas folding addresses together incorrectly would let one account's
+    failures lock out another's.
+    """
+    return (value or "").strip().lower()
+
+
 NORMALISERS = {
     "phone": normalise_phone,
     "national_id": normalise_national_id,
     "name": normalise_name,
+    "login_email": normalise_email,
 }
 
 

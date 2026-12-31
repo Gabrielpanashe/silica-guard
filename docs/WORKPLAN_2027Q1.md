@@ -118,14 +118,14 @@ Stage 2 defects → A1 → C1 → C5 → B2 → B1 → A6 → A5 → B4 → A4 �
 | C2 | Error monitoring and structured logging | 2 | nobody | **Yes** |
 | C3 | Backup plan and a scripted restore drill | 2 | nobody | **Yes** |
 | C4 | Retention, withdrawal, breach plan, DPO pack | 3 | Ministry (DPO) | **Yes** |
-| C5 | Replace `python-jose` | 1 | nobody | **Yes** |
+| C5 | ~~Replace `python-jose`~~ **Done 31 December 2026** | 1 | nobody | **Yes** |
 | C6 | Staging blueprint | 2 | Panashe for the dashboard steps | No, but it is overdue |
 
 **C1 — the most exposed surface in the system.** No login, a six-character code space, and `routers/referral_lookup.py` states in its own comments that rate limiting is Phase Two and the audit log is the only control until then. It also notes the cost: an unauthenticated caller can add one audit row per attempt. So the current state is an unbounded write amplification on an unauthenticated route, mitigated only by detection. Needs a limiter, a lockout, and a bound on what a miss can write.
 
 **C3.** The 11 December backup is proof the mechanism works — `pg_dump` custom format, restored into a throwaway database with row counts matching exactly. What does not exist is a *schedule* and a *drill*. The drill runs against a scratch database, never production.
 
-**C5.** `python-jose[cryptography]` is unmaintained, `requirements.txt` line 5. Keep algorithms pinned through the swap; the risk here is a library that accepts `alg: none` or an unexpected algorithm.
+**C5 — done 31 December 2026, and worse than this entry said.** `python-jose[cryptography]` was not only unmaintained (no release since 3.5.0, 28 May 2025): it carried **PYSEC-2026-4298 / GHSA-3qf3-8w2g-rqmx, rated critical, with no fixed version** — DER-encoded public keys accepted as HMAC secrets, so a holder of the service public key can forge HS256 tokens *when the caller does not restrict algorithms*. `ci.yml` had been suppressing it, with the correct observation that `auth.py` pins `algorithms=["HS256"]`. **A security argument resting on one keyword argument is a standing invitation to a future edit.** Replaced by PyJWT, which has no runtime dependencies on 3.12; `ecdsa` and `rsa` went with it, and with `ecdsa` the second suppression. Unsuppressed, the audit reported three findings in two packages before and reports none after.
 
 **C6 — staging.** Item 0.5 from Phase Zero, still unbuilt, and the reason the Ministry demonstration ran against production. Needs a real Blueprint-synced `render.yaml` for a staging service with **separate** Africa's Talking and Gemini credentials, plus a checklist of the dashboard steps only Panashe can do. Note that `render.yaml` governs nothing today: the live service was created through the REST API and never Blueprint-synced.
 

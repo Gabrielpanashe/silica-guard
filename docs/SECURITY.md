@@ -139,7 +139,7 @@ Two things are recorded in both places on a merge, because they are different fa
 
 **Whether aggregates should also be narrowed by district is left open**, deliberately: the district coordinator role declares a district scope that no aggregate route applies, and the master document does not require one, since an aggregate names nobody. A test asserts the current behaviour so that narrowing it later is a deliberate change rather than a drift. **This needs the team's decision, not a pull request.**
 
-**Planned**: the dashboard exercises only the prototype roles until the Week 22 rebuild, so the negative tests are what protect the boundary in the meantime (`docs/IMPLEMENTATION_PLAN.md` §12 item 13). The v1 Bearer routes still use the plain token dependency rather than a capability, and move across with the adapter (item 1.11). Rate limiting and lockout on the **public lookup** are built (30 December 2026); **the login still has neither**, and that is now the louder gap of the two — `POST /api/auth/login` records `auth.login_failed` and does not throttle.
+**Planned**: the dashboard exercises only the prototype roles until the Week 22 rebuild, so the negative tests are what protect the boundary in the meantime (`docs/IMPLEMENTATION_PLAN.md` §12 item 13). The v1 Bearer routes still use the plain token dependency rather than a capability, and move across with the adapter (item 1.11). Rate limiting and lockout on the **public lookup** and on **`POST /api/auth/login`** are both built (30 December 2026) — see below for each.
 
 **Built 2 November 2026 — the four unauthenticated referral-code routes are audited.** `GET /api/referrals/lookup/{code}`, `POST /api/referrals/lookup/{code}/confirm-attendance`, `GET /api/v2/referrals/{code}` and `POST /api/v2/referrals/{code}/close` were the only clinical surfaces escaping §16.3's audit, and they escape it from the most exposed position in the system: no login, by design, because hospital staff have no dashboard account. Each records a row on a hit and an `allowed=False` row on a miss or a refused write.
 
@@ -162,6 +162,118 @@ Three decisions in it:
 **Two limits remain, and the first has a hard deadline.**
 
 **The state is in memory, so every limit is per-instance and a restart or a free-tier sleep clears it.** That is acceptable today because there is exactly one instance, which makes per-instance and per-deployment the same thing. **It stops being acceptable the moment staging or production runs more than one instance**: each instance would hold its own budget, so the effective limit multiplies by the instance count and a lockout on one does not apply to the others. **This must be revisited before any environment scales past a single instance** — item C6 creates staging, and whoever sets its instance count owns this. A shared store is the fix; by then there is a staging environment to test one in. And the caller key is an address, which bounds what the limiter can claim. It comes from `services/client_address.py` — the **rightmost** `TRUSTED_PROXY_HOPS` entry of `X-Forwarded-For`, which Render's proxy sets and a caller cannot choose. **The first version of the limiter took the leftmost entry instead** (corrected 30 December 2026, PR #86), which a caller *can* choose, and which therefore bought a fresh budget per request. Even now it limits rather than prevents: somebody with addresses to spend gets a bucket per address. It is never used for identity or authorisation, never recorded against a person, and every attempt is still logged.
+
+### Login — built 30 December 2026
+
+`POST /api/auth/login` had no rate limit and no lockout: an unauthenticated,
+unlimited guessing surface against credentials. `backend/services/login_rate_limit.py`
+is the control. It shares the sliding-window arithmetic with the lookup limiter
+and **nothing else** — the policies are opposites and live in separate modules
+so that neither file's docstring claims a property the other's code has.
+
+- **Two budgets, two attacks.** Keyed by **account** (a keyed, domain-separated
+  HMAC of the normalised email, under `IDENTITY_HMAC_KEY`, purpose
+  `login_email`) it catches brute force against one account from anywhere.
+  Keyed by **caller address** it catches a spray — one guess against each of
+  many accounts — which trips no single account's budget at all. Neither sees
+  the other's attack, which is why the budgets are separate numbers.
+- **The email is never stored, logged or compared in the clear**, and the
+  account key is never joined to a person, never written to `persons` and
+  never a matching key. `crypto.PURPOSES` says so beside the value.
+- **It is the same key and the same derivation as `contacts.number_hmac` and
+  `persons.name_hmac`, not a separately derived one.** Stated precisely, because
+  "purpose-derived key" would mean something stronger than what is here: the key
+  material is byte-identical across all four purposes, and the separation is in
+  the *message* — `HMAC(key, purpose + ":" + normalised_value)` — not in a subkey.
+  There is no HKDF step. Domain separation makes a cross-purpose collision
+  infeasible, which is what the separation is for, and it is **not** compartment-
+  alisation: anyone holding `IDENTITY_HMAC_KEY` can test a guess at an email just
+  as they can test a guess at a phone number. A second key was considered and
+  rejected as a second thing to configure, rotate and forget — a defensible trade,
+  and recorded here so it is a decision rather than an assumption. The rotation
+  consequences, including the one purpose rotation does *not* touch, are under
+  **Rotation** below.
+- **Every failure is identical from outside.** A wrong password, an unknown
+  account and a locked-out account return the same `401` and the same string,
+  and a locked-out caller gets **no `Retry-After`** — deliberately unlike the
+  lookup's `429`, which would confirm the account exists and that the guessing
+  was noticed. The cost: a legitimate locked-out user cannot be told why.
+- **Time based only.** A lockout expires; nothing here disables an account and
+  no administrator unlocks anything. The residual attack is that somebody who
+  knows an email can burn its budget and lock it for `LOGIN_LOCKOUT_SECONDS` —
+  inherent to keying by account, mitigated by keeping the window to fifteen
+  minutes. A day would be a weapon.
+- **It fails closed: a limiter fault refuses with `503`.** The opposite of the
+  lookup, for the opposite reason. There is no clinical data behind this route,
+  only credentials, and a sign-in box that is briefly unavailable is
+  recoverable in a way a guessed administrator password is not. A *recording*
+  fault, after the caller has already been judged, still returns the `401`.
+- **`IDENTITY_HMAC_KEY` is now required for login**, which it was not before.
+  A server missing it refuses every sign-in. `GET /api/health` reports
+  `identity_keys` so that is visible before a demonstration rather than at the
+  sign-in box. `_signing_key()` already behaved this way for `SECRET_KEY`.
+- **The audit write is bounded.** `auth.login_failed` still records each
+  evaluated failure — it is what makes stuffing visible — and stops once a
+  lockout engages, because the gate refuses before the credentials are read.
+  **One `auth.login_locked_out` row per lockout, never one per attempt.**
+- **The account budget enforces; the address budget observes.** Two modes
+  rather than one, and reasoned rather than inherited: the account budget
+  touches no address, so the unverified `TRUSTED_PROXY_HOPS` hop count cannot
+  affect it. The address budget is keyed by that address, and if an unexpected
+  layer sits in front of Render every caller keys to the same bucket and
+  enforcement would lock the whole team out of the dashboard at once.
+  `tools/xff_probe/` settles it; `LOGIN_ADDRESS_RATE_LIMIT_MODE=enforce` turns
+  it on afterwards.
+
+**The cross-account alarm — built 31 December 2026, and it refuses nothing.**
+Both budgets above are per key, and a wide spray trips neither: one guess
+against each of ten thousand accounts, from ten thousand addresses, is one
+failure per account and one per address. Nothing is locked out and nothing
+looks wrong, which is the shape somebody with a list of emails and a botnet
+would choose precisely because per-key counting cannot see it.
+
+- Failed sign-ins are therefore counted across **every** account and address in
+  a rolling window. Above `LOGIN_GLOBAL_FAILURE_THRESHOLD`, **one warning and
+  one `auth.login_failure_alarm` audit row per window** — not per failure.
+- **It cannot refuse, lock out or delay anybody.** A global threshold that
+  blocked would hand an attacker a way to shut the entire team out of the
+  dashboard with traffic they do not even have to aim: a denial of service
+  bought for the price of some failed sign-ins, and worse than the spray it
+  would prevent. The row carries `locked_out: False` so a reader of
+  `GET /api/v2/audit/refusals` is not left wondering whether somebody was.
+- **The row names no account and no address, not even a hashed one.** There is
+  no single subject — the signal is the aggregate, and naming one of the
+  accounts caught up in it would be arbitrary and would put an identifier in a
+  row that does not need one.
+- **It counts on an instance of its own**, not on either budget. Fed from the
+  account budget it would miss a failure whose email did not parse; fed from
+  both it would count a parsed email twice. More importantly, `record_miss()`
+  returns early when the limiter is disabled, so an alarm riding a budget
+  would go dark exactly when somebody pulls `LOGIN_RATE_LIMIT_ENABLED=false`
+  during an incident. **Disabling a control must not blind the thing that
+  watches it**, and `LOGIN_GLOBAL_ALARM_ENABLED` is a separate switch for the
+  same reason.
+- **Fifty in ten minutes is an operational estimate, not an evidence-backed
+  figure**, and is marked as one because `docs/FIGURES.md` governs every
+  number that describes the world while this one describes only our own
+  traffic. The dashboard has a handful of users, so a bad morning across the
+  whole team is a few failures. It needs re-setting from observed data: too
+  low and the row is noise nobody reads, which is worse than no row at all.
+- **`observe` and `enforce` are the same thing here**, because the alarm never
+  refuses. `GET /api/health` reports `global_alarm` as `on`/`off` rather than
+  as a mode, since a field reporting a distinction the code does not make is
+  worse than no field.
+
+**Still not built, and not pretended to be: nothing alerts a human.** The
+warning and the row are written where somebody has to go and look. Routing
+them to an email, a dashboard tile or a pager is not here. **Per instance**
+applies as above — two instances halve the alarm's sensitivity rather than
+doubling its threshold, which is the safe direction but is still a reason it
+needs revisiting with staging.
+
+**And the per-instance limitation above applies to this surface too**, with the
+same deadline: the login budgets are in memory, so more than one instance
+multiplies the effective limit.
 
 ## De-identification and analysis — Planned
 
@@ -237,8 +349,13 @@ An encrypted column cannot be indexed for equality and a hash cannot be reversed
 |---|---|---|
 | `IDENTITY_HMAC_KEY` | The HMAC key for every lookup digest | `python -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"` |
 | `CONTACT_ENCRYPTION_KEY` | The Fernet key for every recoverable value | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `SECRET_KEY` | The HMAC key that signs auth tokens (HS256). **At least 32 bytes** | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 
 Set on the hosting platform, never in the repository. **`.env.example` names both variables and carries no values**, and that is a deliberate reversal: it first shipped with working development keys so a fresh checkout would run, gitleaks flagged both, and the gate was right — a working key in a public example file is indistinguishable from a real one, to the scanner and to a reader. Allowlisting that file would have been the worst exception in the repository, because it is exactly where a real secret gets pasted by accident. A checkout without keys gets a clean `503` from `/api/v2/persons/*` naming the missing variable; every v1 route is unaffected. Two tests keep it that way, one of them asserting that the suite derives its own keys from readable ASCII rather than committing a high-entropy literal anywhere.
+
+**The token library is PyJWT, since 31 December 2026, and the algorithm is pinned.** `python-jose[cryptography]` signed and verified every token until then. It was replaced because it carried **PYSEC-2026-4298 / GHSA-3qf3-8w2g-rqmx, rated critical, with no fixed version**: python-jose through 3.5.0 accepts DER-encoded public keys as HMAC secrets, so a holder of the service public key can forge HS256 tokens that verify — *when the caller does not restrict algorithms*. `ci.yml` suppressed that advisory, and its stated reason was correct, because `routers/auth.py` passes `algorithms=["HS256"]`. **A security property that rests on one keyword argument nobody may ever delete is not a property, it is a convention**, so the dependency went instead. `ecdsa` and its own unfixed Minerva advisory left with it, and `pip-audit` now suppresses nothing at all. Tests assert the property rather than the package: a token carrying `alg: none`, or signed under any algorithm but HS256, is refused, and every failure returns one identical `401`.
+
+**`SECRET_KEY` shorter than 32 bytes has been silent until now.** PyJWT warns `InsecureKeyLengthWarning` below the length RFC 7518 §3.2 requires; python-jose said nothing. **This needs checking on the Render service** — it is not visible from the repository, and a short signing key is a weak one whatever library reports it.
 
 **There is deliberately no fallback.** A missing key raises, and the HTTP layer turns that into a retryable `503` rather than saving an unprotected record. `routers/auth.py:29` falls back to `"dev-secret"` when `SECRET_KEY` is unset; that pattern is **not** copied here, because a production instance quietly hashing national identity numbers under a guessable default produces a column that looks protected, is not, and cannot be fixed afterwards — the plaintext is gone.
 
@@ -254,6 +371,12 @@ Rotation is therefore a migration, not an edit, and the procedure below must be 
 4. Promote the new keys and remove the old ones. Record the rotation, its reason and its date.
 
 Steps 2 and 3 need the whole table, so plan it for a quiet window and expect the API to be read-only while it runs.
+
+**One column cannot be rotated at all, and step 2 above quietly assumes otherwise.** `persons.national_id_hash` has **no encrypted twin** — §16.2 says to store the national identity number only as a hash, so there is no plaintext anywhere to recompute a new digest from. Step 2 says "recompute every digest with the new HMAC key"; for this one column that is *impossible*. Rotating `IDENTITY_HMAC_KEY` therefore **permanently destroys national-identity matching** for every person already on file, and the only recovery is to re-collect the number from each one. The rotation script must say so before it runs and must not pretend the column moved with the others. This is a consequence of a decision taken deliberately, not a bug to fix — but it was unwritten, and a procedure that cannot do what it says is worse than one that admits a gap.
+
+**`login_email` is the one purpose rotation does not touch.** It keys an in-memory rate-limit bucket, nothing is stored under it, and the buckets reset on restart in any case. A rotation re-keys every live bucket, so an account part way through a lockout gets a fresh one and the lockout is lost — **it fails open for at most one `LOGIN_LOCKOUT_SECONDS` window**, which is the same exposure a deploy or a free-tier sleep already causes several times a day. No rotation step is needed for it, and that is worth stating so nobody adds one.
+
+**What rotation now breaks that it did not before:** sign-in. Since 30 December `POST /api/auth/login` requires `IDENTITY_HMAC_KEY`, so the window in step 1 where the old key is removed before the new one is promoted now takes the dashboard down as well as the register. Promote before removing, and check `identity_keys` on `GET /api/health` afterwards.
 
 ## Phone-number storage — documented tradeoff, expiring
 
